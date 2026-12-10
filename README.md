@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/banner.webp" width="960" alt="hub · Приложения в одном месте.">
+  <img src="media/banner.gif" width="920" alt="hub · Приложения в одном месте.">
 </p>
 
 <h1 align="center">hub</h1>
