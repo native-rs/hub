@@ -1,11 +1,9 @@
-<p>
-  <picture>
-    <source media="(prefers-reduced-motion: no-preference)" srcset="media/showcase.webp" type="image/webp">
-    <img src="media/showcase.png" alt="Hub — каталог приложений native." width="1160">
-  </picture>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/hub-dark.svg">
+  <img src="media/hub-light.svg" alt="Hub — каталог приложений native." width="100%">
+</picture>
 
-Выбери нужные утилиты native., открой установленные и посмотри, для каких вышло обновление.
+<picture><source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.svg"><img src="media/logo-light.svg" width="24" height="24" alt=""></picture> Выбери нужные утилиты native., открой установленные и посмотри, для каких вышло обновление.
 
 В разработке · [Предложить сценарий](https://github.com/native-rs/hub/issues/new)
 
