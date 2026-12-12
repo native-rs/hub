@@ -38,7 +38,7 @@ def build(args, name, version, src):
     source, exe, icon, summary = CLIENTS[name]
     shutil.copyfile(args.bin / source, src / exe)
     shutil.copyfile(args.path / icon if name in ("Peek", "Find", "Disk") else args.icons / name.lower() / icon, src / "app.ico")
-    flags = []
+    flags = ["-DNATIVE_BUNDLE"] if args.bundle else []
     if name in ("Peek", "Find", "Disk"):
         key = name.lower()
         flags.append("-DEXT=" + key)
@@ -66,6 +66,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("bin", "icons", "cab", "path"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--bundle", action="store_true", help="Leave payloads uncompressed for solid Hub distribution")
     args = parser.parse_args()
     file = ROOT / "packages.json"
     manifest = json.loads(file.read_text())

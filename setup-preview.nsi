@@ -1,7 +1,8 @@
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
-SetCompressor lzma
+SetCompressor /SOLID lzma
+SetCompressorDictSize 112
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub.Preview_is1"
