@@ -90,8 +90,10 @@ jobs:
               $tag = $catalog['native.path'].version
             }
             if ($repo -notin 'path','clip','srez','flow','run','pack' -or $item.file -notmatch '^[A-Za-z]+-Preview-Setup-\d+\.\d+\.\d+-x64\.exe$') { throw "Invalid package $id" }
+            # Hub 0.6 shipped the first lightweight Path under the original numeric tag.
+            $release = if ($repo -eq 'path' -and $tag -ne '0.3.5') { "light-v$tag" } else { "v$tag" }
             $dest = "dist/packages/$($item.file)"
-            Invoke-WebRequest "https://github.com/native-rs/$repo/releases/download/v$tag/$($item.file)" -OutFile $dest -MaximumRetryCount 3
+            Invoke-WebRequest "https://github.com/native-rs/$repo/releases/download/$release/$($item.file)" -OutFile $dest -MaximumRetryCount 3
             if ((Get-Item $dest).Length -ne $item.size -or (Get-FileHash $dest).Hash -ne $item.sha256) { throw "Package mismatch for $id" }
           }
           cargo test --locked verify_bundle -- --ignored
