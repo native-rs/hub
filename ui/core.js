@@ -111,6 +111,7 @@ function drawCore(all){
   }else{
     if(coreTab==="startup")desc("Выбери, что откроется при входе в Windows. Clip запускается в фоне.");
     if(coreTab==="keys")desc("Быстрый запуск по Ctrl + Alt и клавише. Работает, пока открыт Hub, в том числе в свёрнутом окне.");
+    if(coreTab==="health"&&payload.rejected)desc("Пропущено записей с ошибкой или без исполняемого файла · "+payload.rejected);
     if(coreTab==="health")desc("Данные локального каталога SDK. Автономным приложениям Hub не нужен.");
     const rows=coreTab==="keys"?installed:[hub,...installed];
     if(!rows.length)box.append(el("p","muted","Установи приложение в каталоге, чтобы назначить клавиши."));

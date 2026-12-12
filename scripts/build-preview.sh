@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Place the exact six installers listed in packages.json in dist/packages/ first.
+# Place the exact nine installers listed in packages.json in dist/packages/ first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo test --release --locked verify_bundle -- --ignored
@@ -13,4 +13,4 @@ manifest,=[p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["na
 print(pathlib.Path(manifest).parent/"x64"/"WebView2Loader.dll")')
 cp "$loader" "$out/WebView2Loader.dll"
 makensis -V2 setup-preview.nsi
-(cd dist && sha256sum Hub-Preview-Setup-0.4.1-x64.exe > SHA256.txt)
+(cd dist && sha256sum Hub-Preview-Setup-0.5.0-x64.exe > SHA256.txt)

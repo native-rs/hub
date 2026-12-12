@@ -86,6 +86,16 @@ fn eligible(
         "native.srez" => "native/Srez Preview",
         "native.clip" => "native/Clip Preview",
         "native.flow" => "native/Flow Preview",
+        _ if native_contracts::runtime::component(id).is_none() => {
+            let Some(key) = id.strip_prefix("native.") else {
+                return false;
+            };
+            return app.id == id
+                && app
+                    .executable
+                    .ends_with(format!("native/apps/{key}/{key}.exe"))
+                && version.is_some_and(|v| newer(&p.version, v));
+        }
         _ => return false,
     };
     let matched = app.id == id && app.executable.parent().is_some_and(|d| d.ends_with(folder));
@@ -119,7 +129,17 @@ pub fn start(
 ) -> io::Result<std::process::Child> {
     let p = index().remove(id).ok_or(io::ErrorKind::InvalidInput)?;
     let installed = catalog.find(id);
-    let version = installed.as_ref().and_then(crate::versions::version);
+    let version = installed
+        .as_ref()
+        .and_then(crate::versions::version)
+        .or_else(|| {
+            catalog
+                .snapshot()
+                .manifests
+                .into_iter()
+                .find(|m| m.id.as_str() == id)
+                .map(|m| m.version)
+        });
     if !eligible(id, &p, installed.as_ref(), version.as_deref()) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -136,9 +156,9 @@ mod tests {
     #[test]
     fn known_packages_only() {
         let all = index();
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 9);
         for (id, p) in all {
-            assert!(native_contracts::runtime::component(&id).is_some());
+            assert!(native_contracts::AppId::parse(&id).is_ok());
             assert_ne!(id, "native.hub");
             assert_eq!(Path::new(&p.file).file_name().unwrap(), p.file.as_str());
             assert!(p.file.ends_with(".exe") && p.file.contains(&p.version));
@@ -178,7 +198,19 @@ mod tests {
     #[test]
     fn preview_only_upgrades_the_same_component_and_channel() {
         for (id, p) in index() {
-            let client = native_contracts::runtime::component(&id).unwrap();
+            let Some(client) = native_contracts::runtime::component(&id) else {
+                let key = &id[7..];
+                let app = native_contracts::runtime::Installation {
+                    id: id.clone(),
+                    name: key.into(),
+                    executable: PathBuf::from(format!("Programs/native/apps/{key}/{key}.exe")),
+                    enabled: true,
+                    actions: vec![],
+                };
+                assert!(eligible(&id, &p, Some(&app), Some("0.0.1")));
+                assert!(!eligible(&id, &p, Some(&app), Some(&p.version)));
+                continue;
+            };
             let mut app = native_contracts::runtime::Installation {
                 id: id.clone(),
                 name: client.name.into(),

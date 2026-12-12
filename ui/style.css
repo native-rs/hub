@@ -248,3 +248,7 @@ input[type=checkbox]{accent-color:var(--ink);width:16px;height:16px}
  .core-row .switch{margin-left:0}
  .core-side .icon{width:15px}
 }
+
+.label strong,.help,.commands,.diagnostic,.core-row strong{overflow-wrap:anywhere;min-width:0}
+.label strong,.help{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+dialog .commands{font-size:var(--native-secondary-size);color:var(--quiet);line-height:1.55}

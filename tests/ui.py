@@ -4,9 +4,10 @@ import os,json,shutil
 from playwright.sync_api import sync_playwright
 base=Path(__file__).resolve().parents[1]
 src=base/'ui'
-html=(src/'index.html').read_text().replace('__VERSION__','0.4.1')
+html=(src/'index.html').read_text().replace('__VERSION__','0.5.0')
 for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('CORE','core.js'),('ONLINE','online.js'),('SCRIPT','script.js')]:
     html=html.replace('__'+token+'__',(src/file).read_text())
+html=html.replace("__DIRECTORY__",(base/"catalog.v1.json").read_text())
 html=html.replace('<script>', '<script>window.calls=[];window.ipc={postMessage:s=>calls.push(JSON.parse(s))}</script><script>',1)
 pkgs=json.loads((base/'packages.json').read_text())
 actions={'path':['path.folder.open'],'flow':['flow.transfer.get_status'],'pack':['pack.archive.open'],'clip':['clip.history.pause'],'srez':['srez.capture.open','srez.settings.open']}
@@ -24,14 +25,14 @@ with sync_playwright() as pw:
     def shot(name):
         if folder:=os.getenv("SHOTS"):
             p.screenshot(path=str(Path(folder)/('hub-'+name+'.png')))
-    demo=state(['path','flow','pack'])
+    demo=state(["path","flow","pack","srez","clip","run"])
     render(demo)
     p.evaluate('document.fonts.ready')
     assert p.locator('.help').evaluate_all("labels=>labels.every(l=>l.clientHeight<24)")
-    assert p.locator(".card .art").count()==8
+    assert p.locator(".card .art").count()==17
     assert p.evaluate("""() => [...document.querySelectorAll('.card .art')].every(svg =>
-        svg.getAttribute('viewBox')==='0 0 24 24' && svg.querySelector('path').getBBox().width>12
-        && svg.querySelector('path').getAttribute('fill')==='currentColor')""")
+        svg.getAttribute('viewBox')==='0 0 24 24' && svg.querySelector('path').getBBox().width>=12
+        && ['fill','stroke'].some(k=>svg.querySelector('path').getAttribute(k)==='currentColor'))""")
     def check_theme():
         assert p.evaluate("""() => {
             const css=getComputedStyle(document.documentElement);
@@ -43,8 +44,10 @@ with sync_playwright() as pw:
     p.emulate_media(color_scheme="dark")
     check_theme()
     shot("dark")
+    demo=state(["path","flow","pack"])
+    render(demo)
 
-    assert p.locator('.card').count()==8
+    assert p.locator('.card').count()==17
 
     p.click('[data-view="list"]')
     p.set_viewport_size(dict(width=1104,height=860))
@@ -65,7 +68,7 @@ with sync_playwright() as pw:
     click('srez','.primary')
     assert last()==dict(cmd='install',id='native.srez')
     render(dict(demo,installing='native.srez'))
-    assert p.locator('#items .primary:disabled').count()==3
+    assert p.locator('#items .primary:disabled').count()==6
     render(demo)
     click('flow','.more')
     p.evaluate("updateFlow('Передача · 67 %')")
@@ -87,12 +90,12 @@ with sync_playwright() as pw:
     p.keyboard.press("Escape")
     p.keyboard.press("Escape")
     p.click('[data-group="tools"]')
-    assert p.locator('.card').count()==2
+    assert p.locator('.card').count()==3
     p.click('[data-group="all"]')
     render(state([]))
-    assert p.locator('#items .primary').count()==6
+    assert p.locator('#items .primary').count()==9
     shot('fresh')
-    full=state(['srez','path','flow','clip','run','pack'])
+    full=state(['srez','path','flow','clip','run','pack','peek','find','disk'])
     full["versions"]["native.flow"]="0.2.0"
     full["packages"]["native.flow"]["usable"]=True
     full["apps"][1]["enabled"]=False
@@ -120,7 +123,7 @@ with sync_playwright() as pw:
     data=state(['path','flow','pack','run','srez','clip'])
     remote=dict(connected=True,checking=False,checked=1797072840,issues={},offers={
         'native.path':dict(version="0.3.52",size=50000000,migration=True),
-        'native.hub':dict(version="0.4.1",size=35000000,migration=False)})
+        'native.hub':dict(version="0.5.0",size=35000000,migration=False)})
     def update(**state):
         render(dict(data,online=dict(remote,**state)))
     update(checking=True)
@@ -224,6 +227,18 @@ with sync_playwright() as pw:
     p.click('[data-page="apps"]')
     render(dict(apps=[],packages={}))
     assert not p.locator('#items .primary').count()
+    ext=state([])
+    ext['apps'].append(dict(id='native.example',name='Example',actions=['file.preview'],enabled=True,executable='X:/example.exe'))
+    ext['manifests']=[dict(id='native.example',name='Example',version='0.8.1',group='tools',help='Проверка',about='<img src=x>',tags='обнаружение')]
+    render(ext)
+    p.fill('#query','обнаружение')
+    assert p.locator('.card').count()==1
+    click('example','.launch')
+    assert last()==dict(cmd='open',id='native.example')
+    click('example','.summary')
+    assert '<img src=x>' in p.locator('dialog').inner_text() and not p.locator('dialog img').count()
+    render(state([]))
+    assert not p.locator('dialog').is_visible()
     browser.close()
     assert not errors,errors
     print("Hub UI passed: grid, list, links, search, setup, versions, focus, 9 viewport widths")

@@ -8,7 +8,11 @@ SetCompressor /SOLID lzma
 Name "${APP} Preview ${VER}"
 Caption "native. / ${APP}"
 OutFile "..\dist\packages\${APP}-Preview-Setup-${VER}-x64.exe"
+!ifdef EXT
+InstallDir "$LOCALAPPDATA\Programs\native\apps\${EXT}"
+!else
 InstallDir "$LOCALAPPDATA\Programs\native\${APP} Preview"
+!endif
 !define MUI_ICON "${SRC}\app.ico"
 !define MUI_UNICON "${SRC}\app.ico"
 !define MUI_WELCOMEPAGE_TITLE "native. ${APP}"
@@ -45,6 +49,12 @@ Section
   File "${SRC}\FFmpeg-sources.zip"
   File "${SRC}\Readme.txt"
 !endif
+!ifdef EXT
+  File "${SRC}\gpui-apache.txt"
+  File "${SRC}\rustyfiles.txt"
+  File "${SRC}\THIRD_PARTY_NOTICES.md"
+  File "${SRC}\native.json"
+!else
   ClearErrors
   ExecWait '"$INSTDIR\${EXE}" --native-register' $0
   IfErrors failed
@@ -53,6 +63,7 @@ Section
     MessageBox MB_OK|MB_ICONSTOP "Не удалось подключить ${APP}. Закрой приложение и повтори установку."
     Abort
   ok:
+!endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${ARP}" "DisplayName" "${APP} Preview"
   WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VER}"
@@ -71,6 +82,12 @@ Section "Uninstall"
   IfErrors 0 +3
   MessageBox MB_OK|MB_ICONSTOP "Закрой ${APP} и повтори удаление."
   Abort
+!ifdef EXT
+  Delete "$INSTDIR\native.json"
+  Delete "$INSTDIR\gpui-apache.txt"
+  Delete "$INSTDIR\rustyfiles.txt"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
+!endif
 !ifdef WEB
   Delete "$INSTDIR\WebView2Loader.dll"
 !endif

@@ -45,14 +45,31 @@ const glyphs={
   "ctrl": "M8.75 14.5a3.25 3.25 0 0 1 3.16 2.5h9.34a.75.75 0 0 1 .1 1.5h-9.44a3.25 3.25 0 0 1-6.32 0H2.75a.75.75 0 0 1-.1-1.5h2.94a3.25 3.25 0 0 1 3.16-2.5m0 1.5a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5m6.5-13a3.25 3.25 0 0 1 3.16 2.5h2.84a.75.75 0 0 1 .1 1.5h-2.94a3.25 3.25 0 0 1-6.32 0H2.75a.75.75 0 0 1-.1-1.5h9.44A3.25 3.25 0 0 1 15.25 3m0 1.5a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5",
   "shift": "M6.25 3A3.25 3.25 0 0 0 3 6.25v11.5C3 19.55 4.46 21 6.25 21h11.5c1.8 0 3.25-1.46 3.25-3.25V6.25C21 4.45 19.54 3 17.75 3zM4.5 6.25c0-.97.78-1.75 1.75-1.75h5v15h-5c-.97 0-1.75-.78-1.75-1.75zm8.25 13.25v-15h5c.97 0 1.75.78 1.75 1.75v11.5c0 .97-.78 1.75-1.75 1.75z"
 };
+const outlines={
+  "peek": "M2 12Q12 -3 22 12Q12 27 2 12ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z",
+  "find": "M10 19H5Q3 19 3 17V6Q3 4 5 4H9L11 6H19Q21 6 21 8V10M19 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-1 3 4 4",
+  "disk": "M10 3a9 9 0 1 0 11 11H10ZM14 2V10H22Q21 3 14 2Z",
+  "term": "M5 4H19Q22 4 22 7V17Q22 20 19 20H5Q2 20 2 17V7Q2 4 5 4ZM6 9L9 12L6 15M12 15H17",
+  "task": "M4 13H7L10 6L14 18L17 11H21M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3Z",
+  "dock": "M5 5H19Q22 5 22 8V16Q22 19 19 19H5Q2 19 2 16V8Q2 5 5 5ZM6 14H8M11 14H13M16 14H18",
+  "note": "M7 3H17Q20 3 20 6V15L14 21H7Q4 21 4 18V6Q4 3 7 3ZM14 21V17Q14 15 16 15H20M8 8H16M8 12H13",
+  "audio": "M3 9H7L12 5V19L7 15H3ZM16 9Q19 12 16 15M19 6Q25 12 19 18",
+  "clean": "M4 6H20M9 6V3H15V6M6 6L7 19Q7 21 9 21H15Q17 21 17 19L18 6M10 10V17M14 10V17",
+  "extension": "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4ZM3 9H21M7 6.5H7.1"
+};
 function artwork(key){
   const el=document.createElementNS("http://www.w3.org/2000/svg","svg");
   el.setAttribute("viewBox","0 0 24 24");
   el.setAttribute("class","art "+key);
   el.setAttribute("aria-hidden","true");
   const path=document.createElementNS(el.namespaceURI,"path");
-  path.setAttribute("fill","currentColor");
-  path.setAttribute("d",Object.hasOwn(glyphs,key)?glyphs[key]:glyphs.hub);
+  if(Object.hasOwn(glyphs,key)){
+    path.setAttribute("fill","currentColor");
+    path.setAttribute("d",glyphs[key]);
+  }else{
+    path.setAttribute("d",Object.hasOwn(outlines,key)?outlines[key]:outlines.extension);
+    for(const [k,v] of Object.entries({fill:"none",stroke:"currentColor","stroke-width":"1.6","stroke-linecap":"round","stroke-linejoin":"round"}))path.setAttribute(k,v);
+  }
   el.append(path);
   return el;
 }

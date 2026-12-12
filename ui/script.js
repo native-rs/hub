@@ -2,17 +2,21 @@
 const $=id=>document.getElementById(id);
 const query=$("query"), items=$("items"), menu=$("menu"), dialog=$("dialog");
 const send=(cmd,args={})=>window.ipc.postMessage(JSON.stringify({cmd,...args}));
-const products=[
-  ["path","Path","files","Файловый менеджер","Переходи между папками во вкладках, просматривай файлы и передавай их через Flow.","проводник папки zip"],
-  ["flow","Flow","files","Копирование и перенос","Переноси файлы с проверкой копии. Приостанавливай передачу и возвращайся к ней из очереди.","передача очередь файлы"],
-  ["pack","Pack","files","Работа с архивами","Просматривай содержимое ZIP, распаковывай файлы и собирай архивы.","zip архиватор распаковка"],
-  ["srez","Срез","tools","Снимки и запись экрана","Выделяй область экрана, добавляй пометки или записывай видео.","скриншот srez видео"],
-  ["clip","Clip","tools","История буфера обмена","Находи скопированный текст и изображения. Историю можно временно приостановить.","буфер clipboard вставка"],
-  ["run","Run","system","Быстрый запуск команд","Находи приложения native. и запускай частые действия с клавиатуры.","поиск команды"],
-  ["shift","Shift","system","Управление окнами","Планируется размещение окон по зонам рабочего стола.","раскладка"],
-  ["ctrl","Ctrl","system","Быстрые настройки","Планируется панель частых настроек поверх рабочего стола.","переключатели"]
-].map(([key,name,group,help,about,tags])=>({key,id:"native."+key,name,group,help,about,tags}));
-const planned=new Set(["shift","ctrl"]);
+const directory=__DIRECTORY__;
+let products=[];
+function discover(data){
+  const map=new Map(directory.map(p=>[p.id,{...p,key:p.id.slice(7)}]));
+  for(const meta of data.manifests||[]){
+    const id=meta.id;
+    map.set(id,{...meta,id,key:id.slice(7),about:meta.about||meta.help,planned:false});
+  }
+  for(const app of data.apps){
+    if(app.id==="native.hub"||map.has(app.id))continue;
+    map.set(app.id,{key:app.id.slice(7),id:app.id,name:app.name,group:"tools",
+        help:"Установлено отдельно",about:"Компонент подключён через SDK.",tags:""});
+  }
+  return [...map.values()];
+}
 const pages={core:"Core",apps:"Приложения",links:"Связи",updates:"Обновления"};
 let page="apps", group="all", view="grid", sort=false;
 let payload={apps:[],packages:{},versions:{}}, flow="", initialized=false;
@@ -37,11 +41,12 @@ function notify(text){
   toastTimer=setTimeout(()=>$("status").textContent="",3500);
 }
 function catalog(){
+  const installed=new Map(payload.apps.map(app=>[app.id,app]));
   return products.map(product=>{
     const {id,key}=product;
-    const app=payload.apps.find(a=>a.id===id);
+    const app=installed.get(id);
     const pkg=payload.packages?.[id];
-    return {...product,app,pkg,version:payload.versions?.[id],later:!app&&planned.has(key),
+    return {...product,app,pkg,version:payload.versions?.[id]||product.version,later:!app&&product.planned&&!pkg,
       update:!!(app&&pkg?.usable),busy:(payload.installing||pending)===id};
   });
 }
@@ -154,6 +159,7 @@ function panel(title,art){
 function details(p){
   modalTarget=p.id;panel(p.name,artwork(p.key));
   dialog.append(el("p","",p.about));
+  if(p.app?.actions.length)dialog.append(el("p","commands",p.app.actions.join("   ·   ")));
   if(p.later)dialog.append(el("p","muted","Приложение в планах. Сборки пока нет."));
   if(p.app){
     const line=el("div","option");
@@ -263,14 +269,17 @@ window.render=data=>{
   pending="";
   const snapshot=d=>JSON.stringify({...d,online:{...d.online,percent:0},status:null,flow:null,preferences:null});
   const changed=snapshot(payload)!==snapshot(data);
-  payload=data;window.updateFlow(data.flow);
+  products=discover(data);payload=data;window.updateFlow(data.flow);
   const shared=data.core?.settings?.shared;
   document.documentElement.dataset.theme=shared?.theme||"system";
   if(shared?.notifications!==false||!["Команда передана","Связь включена","Связь отключена. Файлы и настройки сохранены.","Мастер завершил работу","Папка открыта"].includes(data.status))notify(data.status);
   if(!changed)updateProgress();
   if(changed){
     draw();
-    if(dialog.open&&products.some(p=>p.id===modalTarget))details(catalog().find(p=>p.id===modalTarget));
+    if(dialog.open&&modalTarget?.startsWith("native.")){
+      const current=catalog().find(p=>p.id===modalTarget);
+      if(current)details(current);else dialog.close();
+    }
   }
 };
 for(const i of document.querySelectorAll("[data-icon]"))i.replaceWith(icon(i.dataset.icon));

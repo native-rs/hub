@@ -202,6 +202,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("__CORE__", include_str!("../ui/core.js"))
         .replace("__ONLINE__", include_str!("../ui/online.js"))
         .replace("__SCRIPT__", include_str!("../ui/script.js"))
+        .replace("__DIRECTORY__", include_str!("../catalog.v1.json"))
         .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
     let view = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_html(html)
@@ -239,6 +240,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_poll = std::time::Instant::now();
         let mut last_scan = std::time::Instant::now();
         let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
+        let mut last_discovery = std::time::Instant::now();
         loop {
             let delay = if core.has_keys() {
                 Duration::from_millis(65)
@@ -402,7 +404,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 refresh = true;
             }
             last_poll = std::time::Instant::now();
-            let changed = subscription.poll(&catalog);
+            let changed = if refresh || last_discovery.elapsed() >= Duration::from_secs(1) {
+                last_discovery = std::time::Instant::now();
+                subscription.poll(&catalog)
+            } else {
+                None
+            };
             if (changed.is_some()
                 || !online.busy()
                 || last_scan.elapsed() >= Duration::from_secs(20))
@@ -437,14 +444,25 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 online.invalidate(&catalog);
             }
             last_scan = std::time::Instant::now();
-            let apps = changed.unwrap_or_else(|| catalog.list());
+            let snapshot = subscription.current();
+            let apps = &snapshot.apps;
             let versions: std::collections::BTreeMap<_, _> = apps
                 .iter()
-                .filter_map(|app| crate::versions::version(app).map(|v| (&app.id, v)))
+                .filter_map(|app| {
+                    crate::versions::version(app)
+                        .or_else(|| {
+                            snapshot
+                                .manifests
+                                .iter()
+                                .find(|m| m.id.as_str() == app.id)
+                                .map(|m| m.version.clone())
+                        })
+                        .map(|v| (&app.id, v))
+                })
                 .collect();
-            let packages = packages::inventory(&apps, &versions);
+            let packages = packages::inventory(apps, &versions);
             previous = current;
-            let payload = serde_json::json!({"core":core.state(&apps),"online":online.state(),"preferences":preferences,"apps":apps,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
+            let payload = serde_json::json!({"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }

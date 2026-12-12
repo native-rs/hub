@@ -6,7 +6,7 @@ use native_bridge::{
 };
 use native_contracts::{
     core::{Settings, Theme},
-    runtime::{Catalog, Installation, component},
+    runtime::{Catalog, Installation},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,7 +36,8 @@ struct Startup {
 }
 impl Startup {
     fn new(app: &Installation) -> Option<Self> {
-        let id = component(&app.id)?.id;
+        let id = native_contracts::AppId::parse(&app.id).ok()?;
+        let id = id.as_str();
         let name = match id {
             "native.clip" => "Buffer",
             "native.srez" => "Srez",
@@ -203,7 +204,7 @@ impl Control {
                 {
                     return Err("Сначала включи связь с приложением");
                 }
-                next.bind(&id, key)
+                next.bind_installed(c, &id, key)
                     .map_err(|_| "Сочетание занято или недоступно")?;
                 if let Some(key) = key {
                     if self.held.get(&id).is_some_and(|h| h.id() == key as i32) {
