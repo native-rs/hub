@@ -4,7 +4,7 @@ import os,json,shutil
 from playwright.sync_api import sync_playwright
 base=Path(__file__).resolve().parents[1]
 src=base/'ui'
-html=(src/'index.html').read_text().replace('__VERSION__','0.5.0')
+html=(src/'index.html').read_text().replace('__VERSION__','0.5.1')
 for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('CORE','core.js'),('ONLINE','online.js'),('SCRIPT','script.js')]:
     html=html.replace('__'+token+'__',(src/file).read_text())
 html=html.replace("__DIRECTORY__",(base/"catalog.v1.json").read_text())
@@ -123,7 +123,7 @@ with sync_playwright() as pw:
     data=state(['path','flow','pack','run','srez','clip'])
     remote=dict(connected=True,checking=False,checked=1797072840,issues={},offers={
         'native.path':dict(version="0.3.52",size=50000000,migration=True),
-        'native.hub':dict(version="0.5.0",size=35000000,migration=False)})
+        'native.hub':dict(version="0.5.1",size=35000000,migration=False)})
     def update(**state):
         render(dict(data,online=dict(remote,**state)))
     update(checking=True)

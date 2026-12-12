@@ -106,7 +106,7 @@ function row(p){
   summary.setAttribute("aria-label","Подробнее о "+p.name);
   const title=el("span","label");
   title.append(el("strong","",p.name));
-  const links={path:"Передаёт файлы в Flow и открывает ZIP в Pack",flow:"Принимает задания из Path и показывает ход передачи",pack:"Открывает архивы из Path",clip:"Позволяет управлять историей из Hub и Run",srez:"Принимает команды съёмки от Hub и Run",run:"Запускает приложения и быстрые действия"};
+  const links={path:"Передаёт файлы в Flow и архивы в Pack",flow:"Принимает задания из Path и показывает ход передачи",pack:"Открывает архивы из Path",clip:"Открывает Срез и принимает команды паузы",srez:"Запускает захват из Clip, Hub и Run",run:"Запускает приложения и быстрые действия"};
   const help=el("span","help",page==="links"?(links[p.key]||p.help):p.help);
   if(page==="links"&&!p.app.actions.length&&p.app.enabled)help.textContent="Доступен только запуск";
   if(page!=="links"&&p.app&&!p.app.enabled)help.textContent="Связь отключена";

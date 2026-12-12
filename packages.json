@@ -1,9 +1,9 @@
 {
   "native.path": {
-    "version": "0.3.3",
-    "file": "Path-Preview-Setup-0.3.3-x64.exe",
-    "size": 10229866,
-    "sha256": "edd6cdbbca95b73664547d2032173f9575c0a53023c6c7abc2b8f393b131d5a1"
+    "version": "0.3.4",
+    "file": "Path-Preview-Setup-0.3.4-x64.exe",
+    "size": 10227233,
+    "sha256": "675d5a4c969f6dfebb67dc9f45de03cd1ad938338323bdb5173469bb37610294"
   },
   "native.flow": {
     "version": "0.2.4",
@@ -12,45 +12,45 @@
     "sha256": "cdc0d5e70dab6a049fd92b5b9458e85bd88c215ab6ffd2e8069191601a616c81"
   },
   "native.run": {
-    "version": "0.1.1",
-    "file": "Run-Preview-Setup-0.1.1-x64.exe",
-    "size": 1122649,
-    "sha256": "3d87979a08be963c4e75e333b491cb3c15c568cf762aa6f056d00a27c94527d1"
+    "version": "0.1.2",
+    "file": "Run-Preview-Setup-0.1.2-x64.exe",
+    "size": 1122494,
+    "sha256": "cceef860a62fd4e5e23da92db7600e149c4010fae3d958ea00196640936f88af"
   },
   "native.srez": {
-    "version": "0.1.15",
-    "file": "Srez-Preview-Setup-0.1.15-x64.exe",
-    "size": 15717985,
-    "sha256": "729df5bf0c1a65ec2af1a4314490ebd03afb5ff972f72313a9acc6f3224a3e71"
+    "version": "0.1.16",
+    "file": "Srez-Preview-Setup-0.1.16-x64.exe",
+    "size": 15723049,
+    "sha256": "f06fda833d3e4973caa4477659d9df3d18ba758d97e2c6465c8acc42d97c5e41"
   },
   "native.clip": {
-    "version": "0.7.1",
-    "file": "Clip-Preview-Setup-0.7.1-x64.exe",
-    "size": 2761861,
-    "sha256": "8c8a6512df745a1aa6112e379e84d383adebf3ddeb72343951928d7aebf68b36"
+    "version": "0.8.0",
+    "file": "Clip-Preview-Setup-0.8.0-x64.exe",
+    "size": 2763478,
+    "sha256": "403abf6b78811edb91f788aac7cd7ce64c3bf9973aec838d0528fbcdf2d05ede"
   },
   "native.pack": {
-    "version": "0.1.3",
-    "file": "Pack-Preview-Setup-0.1.3-x64.exe",
-    "size": 9133592,
-    "sha256": "bf8ab80865d73b90f79e6eb3aeda8e9cf2f4f1078613e0a007b83a3f4c4aa3f2"
+    "version": "0.2.0",
+    "file": "Pack-Preview-Setup-0.2.0-x64.exe",
+    "size": 9198397,
+    "sha256": "72ded7da7833986a0277cd1dfa2725a8484ef679d9c6cff189793610f924f3ea"
   },
   "native.peek": {
     "version": "0.1.0",
     "file": "Peek-Preview-Setup-0.1.0-x64.exe",
-    "size": 9095860,
-    "sha256": "1b01e88a40e8051cb426822f06acb01f01afafa77dfdd58ea1ab4f85767a165d"
+    "size": 9096921,
+    "sha256": "f8e16c24f024f7ce2cf63d1c9a751b01b4861de9674ae25feee6a6f59fa55807"
   },
   "native.find": {
     "version": "0.1.0",
     "file": "Find-Preview-Setup-0.1.0-x64.exe",
-    "size": 9074873,
-    "sha256": "6a786a5f2ffad755de2f0385fb7a57320dd2a16948bcfc285a088c5c8be5a7ea"
+    "size": 9076175,
+    "sha256": "8be178b6ea3f59f2dd754004abe011cc4f49fe062cf5070d26011c4e278f43aa"
   },
   "native.disk": {
     "version": "0.1.0",
     "file": "Disk-Preview-Setup-0.1.0-x64.exe",
-    "size": 9101615,
-    "sha256": "d5bebea46faa313b38d46ac84c60db11e311146a58275fef2fcc236ed1ded71d"
+    "size": 9099402,
+    "sha256": "c33fc9646c6dee909a2e4c4cd38586569e43bc6dbb87d8cca7635c4f438e5f9e"
   }
 }
