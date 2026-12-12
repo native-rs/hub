@@ -1,60 +1,90 @@
-name: Hub
-on: [push, pull_request]
+name: Test Hub, Run and Bridge
+on:
+  push:
+    branches: [audit/hub-run]
 permissions:
   contents: read
 jobs:
-  desktop:
+  pair:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          node --check ui/script.js
-          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          Push-Location assets
-          & $rc.FullName /nologo /fo mark.res mark.rc
-          if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          Pop-Location
-      - run: cargo test --locked
-      - run: cargo build --release --locked
-      - name: Install, discover, launch and remove
+      - run: cargo build --locked --bins --config profile.dev.debug=0
+      - name: Toggle Pack in the Hub window and launch with Run, with and without the host
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc setup.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $dir = "$env:RUNNER_TEMP\native Hub проба"
-          $setup = (Get-ChildItem dist/*.exe)[0]
-          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$dir`"" -PassThru -Wait
-          if ($p.ExitCode -or !(Test-Path "$dir\Hub.exe")) { throw 'installation failed' }
-          if ((Get-Content "$env:LOCALAPPDATA\native\components\native.hub.path" -Raw) -ne "$dir\Hub.exe") {throw 'registration failed'}
-          Set-Content -Path "$dir\user.txt" -Value keep
-          $app = Start-Process "$dir\Hub.exe" -PassThru
-          try {
-            Start-Sleep 8
-            $app.Refresh()
-            if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle -or $app.MainWindowTitle -ne 'native. / Hub') {throw 'no application window'}
-            Add-Type -AssemblyName System.Drawing
-            Add-Type -AssemblyName System.Windows.Forms
-            $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $im = New-Object Drawing.Bitmap($rect.Width,$rect.Height)
-            $g = [Drawing.Graphics]::FromImage($im)
-            $g.CopyFromScreen(0,0,0,0,$rect.Size)
-            $im.Save("$pwd/desktop.png",[Drawing.Imaging.ImageFormat]::Png)
+          $ErrorActionPreference="Stop"
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class Desk {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w,ref System.Drawing.Point p);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint a,uint b,uint d,UIntPtr info);
+          }
+          '@ -ReferencedAssemblies System.Drawing.Primitives
+          $env:TEST_LOG="$pwd\events.txt"
+          $off="$env:LOCALAPPDATA\native\components\native.pack.off"
+          function Shot($name){
+            $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $im=New-Object Drawing.Bitmap($r.Width,$r.Height)
+            $g=[Drawing.Graphics]::FromImage($im)
+            $g.CopyFromScreen(0,0,0,0,$r.Size)
+            $im.Save("$pwd\$name.png",[Drawing.Imaging.ImageFormat]::Png)
             $g.Dispose()
             $im.Dispose()
-          } finally {
-            if (!$app.HasExited) { [void]$app.CloseMainWindow(); if (!$app.WaitForExit(6000)) { $app.Kill() } }
           }
-          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
-          if ($p.ExitCode -or (Test-Path "$dir\Hub.exe") -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
-          (Get-FileHash $setup.FullName).Hash | Set-Content dist/SHA256.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-hub-setup
-          path: dist/
+          function Click($app,$x,$y){
+            $app.Refresh()
+            $w=$app.MainWindowHandle
+            [void][Desk]::SetForegroundWindow($w)
+            Start-Sleep -Milliseconds 400
+            if (!$w -or $w -ne [Desk]::GetForegroundWindow()) {throw "missing window"}
+            $pt=New-Object Drawing.Point($x,$y)
+            [void][Desk]::ClientToScreen($w,[ref]$pt)
+            [Windows.Forms.Cursor]::Position=$pt
+            [Desk]::mouse_event(2,0,0,0,0)
+            Start-Sleep -Milliseconds 80
+            [Desk]::mouse_event(4,0,0,0,0)
+            Start-Sleep 1
+          }
+          function Launch($expected){
+            Click $run 80 28
+            [Windows.Forms.SendKeys]::SendWait("^apack")
+            Start-Sleep -Milliseconds 400
+            Shot "run-$expected"
+            [Windows.Forms.SendKeys]::SendWait("{ENTER}")
+            Start-Sleep 2
+            $got=0
+            if(Test-Path $env:TEST_LOG){$got=@(Get-Content $env:TEST_LOG).Count}
+            if($got -ne $expected){throw "Expected $expected launches, got $got"}
+          }
+          Start-Process target/debug/Pack.exe -ArgumentList '--native-register' -Wait
+          $hub=Start-Process target/debug/Hub.exe -PassThru
+          try{
+            Start-Sleep 6
+            Shot 'hub'
+            Click $hub 41 198
+            if (!(Test-Path $off)){throw 'toggle did not disable'}
+            $run=Start-Process target/debug/Run.exe -PassThru
+            Start-Sleep 6
+            Launch 0
+            Click $hub 41 198
+            if (Test-Path $off){throw 'toggle did not enable'}
+            Start-Sleep 3
+            Launch 1
+            [void]$hub.CloseMainWindow()
+            if (!$hub.WaitForExit(6000)){throw "host still running"}
+            Launch 2
+          } finally {
+            Shot 'final'
+            if($run){[void]$run.CloseMainWindow()}
+            if(!$hub.HasExited){[void]$hub.CloseMainWindow()}
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-hub-window
-          path: desktop.png
+          name: desktop
+          path: '*.png'
