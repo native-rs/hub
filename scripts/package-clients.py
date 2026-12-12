@@ -1,8 +1,8 @@
 """Build the seven standalone preview setups and pin all nine local packages.
 
 Inputs are locked Windows x64 release builds (Clip and Srez with
---features hub-preview), the official Srez 0.1.14 CAB contents, WebView2
-loader and prebuilt Path / Flow setups. Run from a trusted build directory.
+--features hub-preview), the official Srez 0.1.14 CAB contents
+and prebuilt Path / Flow setups. Run from a trusted build directory.
 """
 import argparse
 import hashlib
@@ -49,9 +49,8 @@ def build(args, name, version, src):
         shutil.copyfile(meta, src / "native.json")
         for doc in ("licenses/gpui-apache.txt", "licenses/rustyfiles.txt", "THIRD_PARTY_NOTICES.md"):
             shutil.copyfile(args.path / doc, src / Path(doc).name)
-    if name in ("Run", "Clip"):
-        flags.append("-DWEB")
-        shutil.copyfile(args.loader, src / "WebView2Loader.dll")
+    if name in ("Run", "Clip", "Pack"):
+        shutil.copyfile(args.path / "licenses/gpui-apache.txt", src / "gpui-apache.txt")
     if name == "Srez":
         flags.append("-DVIDEO")
         for file, (dest, expected) in VIDEO.items():
@@ -65,7 +64,7 @@ def build(args, name, version, src):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("bin", "icons", "loader", "cab", "path"):
+    for key in ("bin", "icons", "cab", "path"):
         parser.add_argument("--" + key, type=Path, required=True)
     args = parser.parse_args()
     file = ROOT / "packages.json"

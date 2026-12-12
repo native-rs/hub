@@ -8,8 +8,13 @@ use std::io;
 
 #[cfg(windows)]
 mod account;
+#[cfg(any(windows, test))]
+mod catalog;
 #[cfg(windows)]
 mod control;
+#[cfg(windows)]
+#[path = "../vendor/native-desktop/mod.rs"]
+mod desktop;
 #[cfg(windows)]
 mod online;
 #[cfg(any(windows, test))]
@@ -185,7 +190,9 @@ fn main() {
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
                 std::ptr::null_mut(),
-                windows_sys::w!("Проверьте установку Microsoft Edge WebView2 Runtime."),
+                windows_sys::w!(
+                    "Не удалось создать окно. Проверьте драйвер графики и повторите запуск."
+                ),
                 windows_sys::w!("native."),
                 16,
             );

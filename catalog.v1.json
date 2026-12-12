@@ -22,8 +22,8 @@
     "name": "Pack",
     "group": "files",
     "help": "Работа с архивами",
-    "about": "Создавай и распаковывай ZIP, TAR и TAR.GZ. Проверяй содержимое до извлечения.",
-    "tags": "zip tar tgz gzip архиватор распаковка",
+    "about": "Создавай ZIP, 7z, TAR и TAR.GZ. Распаковывай также RAR. Проверяй содержимое до извлечения.",
+    "tags": "zip 7z rar tar tgz gzip архиватор распаковка",
     "planned": false
   },
   {

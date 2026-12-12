@@ -16,12 +16,7 @@ InstallDir "$LOCALAPPDATA\Programs\native\${APP} Preview"
 !define MUI_ICON "${SRC}\app.ico"
 !define MUI_UNICON "${SRC}\app.ico"
 !define MUI_WELCOMEPAGE_TITLE "native. ${APP}"
-!ifdef WEB
-!define EXTRA "Для работы нужен Microsoft Edge WebView2 Runtime."
-!else
-!define EXTRA ""
-!endif
-!define MUI_WELCOMEPAGE_TEXT "${SUMMARY}$\r$\n$\r$\nЗакрой приложение и его значок в трее перед установкой. Preview использует настройки текущего пользователя и подключается к другим приложениям native. $\r$\n$\r$\n${EXTRA}"
+!define MUI_WELCOMEPAGE_TEXT "${SUMMARY}$\r$\n$\r$\nЗакрой приложение и его значок в трее перед установкой. Preview использует настройки текущего пользователя и подключается к другим приложениям native. "
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Открыть ${APP}"
 !insertmacro MUI_PAGE_WELCOME
@@ -41,8 +36,9 @@ Section
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File "${SRC}\${EXE}"
-!ifdef WEB
-  File "${SRC}\WebView2Loader.dll"
+!ifndef VIDEO
+  File "${SRC}\gpui-apache.txt"
+  Delete "$INSTDIR\WebView2Loader.dll"
 !endif
 !ifdef VIDEO
   File "${SRC}\ffmpeg.exe"
@@ -50,7 +46,6 @@ Section
   File "${SRC}\Readme.txt"
 !endif
 !ifdef EXT
-  File "${SRC}\gpui-apache.txt"
   File "${SRC}\rustyfiles.txt"
   File "${SRC}\THIRD_PARTY_NOTICES.md"
   File "${SRC}\native.json"
@@ -84,12 +79,11 @@ Section "Uninstall"
   Abort
 !ifdef EXT
   Delete "$INSTDIR\native.json"
-  Delete "$INSTDIR\gpui-apache.txt"
   Delete "$INSTDIR\rustyfiles.txt"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
 !endif
-!ifdef WEB
-  Delete "$INSTDIR\WebView2Loader.dll"
+!ifndef VIDEO
+  Delete "$INSTDIR\gpui-apache.txt"
 !endif
 !ifdef VIDEO
   Delete "$INSTDIR\ffmpeg.exe"

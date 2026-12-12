@@ -249,7 +249,7 @@ mod tests {
         assert!(Startup::new(&app).is_none());
     }
     #[test]
-    fn webview_cannot_supply_a_command() {
+    fn ui_cannot_supply_a_command() {
         assert!(
             serde_json::from_str::<Change>(
                 r#"{"kind":"startup","id":"native.run","enabled":true,"cmd":"calc"}"#
