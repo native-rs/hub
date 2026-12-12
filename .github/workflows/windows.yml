@@ -71,7 +71,7 @@ jobs:
               [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
               [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr info);
             }
-            '@
+          '@
             function Invoke-HubClick([int]$x, [int]$y) {
               $point = New-Object Point
               $point.X = $x
@@ -100,6 +100,7 @@ jobs:
               $shell.SendKeys('{ESC}')
               Start-Sleep -Milliseconds 450
             }
+            Save-HubView 'restored'
             $shell.SendKeys('^4')
             Save-HubView 'updates'
             $g.Dispose()
@@ -125,6 +126,7 @@ jobs:
             details.png
             confirm.png
             updates.png
+            restored.png
       - name: Package native. Preview
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
