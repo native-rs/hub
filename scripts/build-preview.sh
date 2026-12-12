@@ -13,4 +13,4 @@ manifest,=[p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["na
 print(pathlib.Path(manifest).parent/"x64"/"WebView2Loader.dll")')
 cp "$loader" "$out/WebView2Loader.dll"
 makensis -V2 setup-preview.nsi
-(cd dist && sha256sum Hub-Preview-Setup-0.3.0-x64.exe > SHA256.txt)
+(cd dist && sha256sum Hub-Preview-Setup-0.4.0-x64.exe > SHA256.txt)

@@ -6,10 +6,10 @@
     "sha256": "3788bc92616ef4e13ee91e37bc3144a05b6fd391e2420d8a406e4d87c7aadf63"
   },
   "native.flow": {
-    "version": "0.2.1",
-    "file": "Flow-Preview-Setup-0.2.1-x64.exe",
-    "size": 1324340,
-    "sha256": "3d053bd5000e8d55f9b332e614c534a3df3a11df84f770d2a6d66136cfcda1dd"
+    "version": "0.2.2",
+    "file": "Flow-Preview-Setup-0.2.2-x64.exe",
+    "size": 1346002,
+    "sha256": "ca53ef7c5832658c154107a511a4b9d2d9b67f6fd1f9675ffcd915458b93faf6"
   },
   "native.run": {
     "version": "0.1.0",

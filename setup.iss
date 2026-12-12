@@ -1,7 +1,7 @@
 [Setup]
 AppId=native.Hub
 AppName=Hub
-AppVersion=0.3.0
+AppVersion=0.4.0
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Hub
 DefaultGroupName=native.
@@ -14,7 +14,7 @@ WizardStyle=modern
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Hub.exe
 OutputDir=dist
-OutputBaseFilename=Hub-Setup-0.3.0-x64
+OutputBaseFilename=Hub-Setup-0.4.0-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -22,6 +22,8 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Source: "target\release\Hub.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\native.\Hub"; Filename: "{app}\Hub.exe"
+[UninstallRun]
+Filename: "{app}\Hub.exe"; Parameters: "--native-remove-startup"; Flags: runhidden waituntilterminated; RunOnceId: "HubRemoveStartup"
 [Run]
 Filename: "{app}\Hub.exe"; Parameters: "--native-register"; Flags: runhidden waituntilterminated
 Filename: "{app}\Hub.exe"; Description: "Открыть Hub"; Flags: nowait postinstall skipifsilent

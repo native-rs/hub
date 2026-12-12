@@ -64,8 +64,10 @@ fn chrome(hwnd: HWND) {
     let _ = apply_chrome(
         hwnd as isize,
         WindowChrome {
-            dark_mode: native_bridge::theme::detect_system_theme()
-                == native_bridge::theme::SystemTheme::Dark,
+            dark_mode: native_contracts::core::preferences(ID).theme.dark(
+                native_bridge::theme::detect_system_theme()
+                    == native_bridge::theme::SystemTheme::Dark,
+            ),
             ..Default::default()
         },
     );
@@ -197,6 +199,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("__TOKENS__", include_str!("../ui/native-ui.v2.css"))
         .replace("__STYLE__", include_str!("../ui/style.css"))
         .replace("__ICONS__", include_str!("../ui/icons.js"))
+        .replace("__CORE__", include_str!("../ui/core.js"))
         .replace("__ONLINE__", include_str!("../ui/online.js"))
         .replace("__SCRIPT__", include_str!("../ui/script.js"))
         .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
@@ -231,10 +234,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|v| serde_json::from_slice::<Preferences>(&v).ok())
             .unwrap_or_default();
         let mut online = online::Online::new(prefs_path.with_file_name("updates"));
+        let mut core = control::Control::default();
+        core.sync(&catalog);
+        let mut last_poll = std::time::Instant::now();
         let mut last_scan = std::time::Instant::now();
         let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
         loop {
-            let delay = if online.busy() {
+            let delay = if core.has_keys() {
+                Duration::from_millis(65)
+            } else if online.busy() {
                 Duration::from_millis(120)
             } else if active.is_some() {
                 Duration::from_millis(450)
@@ -244,7 +252,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut status = "";
             let mut refresh = match events.recv_timeout(delay) {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => false,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(id) = core.pressed() {
+                        status = perform(&catalog, Command::Open { id })
+                            .unwrap_or("Не удалось открыть приложение");
+                        true
+                    } else if !online.busy()
+                        && active.is_none()
+                        && last_poll.elapsed() < Duration::from_secs(1)
+                    {
+                        continue;
+                    } else {
+                        false
+                    }
+                }
+                Ok(Command::Core { change }) => {
+                    status = core.change(&catalog, change).err().unwrap_or("");
+                    unsafe {
+                        PostMessageW(target as HWND, WM_SETTINGCHANGE, 0, 0);
+                    }
+                    true
+                }
                 Ok(cmd @ (Command::Preferences { .. } | Command::AutoCheck { .. })) => {
                     match cmd {
                         Command::Preferences { list, alphabetical } => {
@@ -373,7 +401,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 online.check(&catalog);
                 refresh = true;
             }
+            last_poll = std::time::Instant::now();
             let changed = subscription.poll(&catalog);
+            if (changed.is_some()
+                || !online.busy()
+                || last_scan.elapsed() >= Duration::from_secs(20))
+                && core.sync(&catalog)
+            {
+                unsafe {
+                    PostMessageW(target as HWND, WM_SETTINGCHANGE, 0, 0);
+                }
+                refresh = true;
+            }
             let current = flow_label(&catalog);
             if !refresh && changed.is_none() && last_scan.elapsed() < Duration::from_secs(20) {
                 if previous != current {
@@ -405,7 +444,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .collect();
             let packages = packages::inventory(&apps, &versions);
             previous = current;
-            let payload = serde_json::json!({"online":online.state(),"preferences":preferences,"apps":apps,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
+            let payload = serde_json::json!({"core":core.state(&apps),"online":online.state(),"preferences":preferences,"apps":apps,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }

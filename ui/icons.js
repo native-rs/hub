@@ -1,5 +1,12 @@
 // Local vector artwork. Each instance gets its own paint servers so dialogs and lists can coexist.
 const paths={
+  appearance:'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 4v16m3-14v12m2.8-9.6v7.2',
+  keys:'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
+  power:'M12 2v9m-5-6a9 9 0 1 0 10 0',
+  health:'M2 12h5l3-8 4 16 3-8h5',
+  bell:'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3Zm5 10q2 2 4 0',
+  tick:'m5 12 4 4 10-10',
+  chevron:'m10 6 6 6-6 6',
   grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   list:'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11',
   refresh:'M20 5v5h-5M4 19v-5h5m11-4A8.3 8.3 0 0 0 5 7m-1 7a8.3 8.3 0 0 0 15 3',

@@ -6,9 +6,9 @@ SetCompressor lzma
 !include "x64.nsh"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub.Preview_is1"
 !define PROGRAM "target\x86_64-pc-windows-gnu\release"
-Name "Hub Preview 0.3.0"
+Name "Hub Preview 0.4.0"
 Caption "native. / Hub"
-OutFile "dist\Hub-Preview-Setup-0.3.0-x64.exe"
+OutFile "dist\Hub-Preview-Setup-0.4.0-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\native\Hub Preview"
 !define MUI_ICON "assets\mark.ico"
 !define MUI_UNICON "assets\mark.ico"
@@ -35,8 +35,9 @@ Section
   File "${PROGRAM}\Hub.exe"
   File "${PROGRAM}\WebView2Loader.dll"
   SetOutPath "$INSTDIR\packages"
+  Delete "$INSTDIR\packages\Flow-Preview-Setup-0.2.1-x64.exe"
   File "dist\packages\Path-Preview-Setup-0.3.1-x64.exe"
-  File "dist\packages\Flow-Preview-Setup-0.2.1-x64.exe"
+  File "dist\packages\Flow-Preview-Setup-0.2.2-x64.exe"
   File "dist\packages\Run-Setup-0.1.0-x64.exe"
   File "dist\packages\SrezSetup-0.1.14-x64.exe"
   File "dist\packages\Clip-Setup-0.7.0.exe"
@@ -44,7 +45,7 @@ Section
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${ARP}" "DisplayName" "Hub Preview"
-  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.3.0"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.4.0"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Hub.exe"
   WriteRegStr HKCU "${ARP}" "Publisher" "native."
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
@@ -63,6 +64,7 @@ SectionEnd
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext current
+  ExecWait '"$INSTDIR\Hub.exe" --native-remove-startup'
   ClearErrors
   Delete "$INSTDIR\Hub.exe"
   IfErrors 0 +3
@@ -70,7 +72,7 @@ Section "Uninstall"
   Abort
   Delete "$SMPROGRAMS\native.\Hub Preview.lnk"
   Delete "$INSTDIR\packages\Path-Preview-Setup-0.3.1-x64.exe"
-  Delete "$INSTDIR\packages\Flow-Preview-Setup-0.2.1-x64.exe"
+  Delete "$INSTDIR\packages\Flow-Preview-Setup-0.2.2-x64.exe"
   Delete "$INSTDIR\packages\Run-Setup-0.1.0-x64.exe"
   Delete "$INSTDIR\packages\SrezSetup-0.1.14-x64.exe"
   Delete "$INSTDIR\packages\Clip-Setup-0.7.0.exe"

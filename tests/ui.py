@@ -4,8 +4,8 @@ import os,json,shutil
 from playwright.sync_api import sync_playwright
 base=Path(__file__).resolve().parents[1]
 src=base/'ui'
-html=(src/'index.html').read_text().replace('__VERSION__','0.3.0')
-for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('ONLINE','online.js'),('SCRIPT','script.js')]:
+html=(src/'index.html').read_text().replace('__VERSION__','0.4.0')
+for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('CORE','core.js'),('ONLINE','online.js'),('SCRIPT','script.js')]:
     html=html.replace('__'+token+'__',(src/file).read_text())
 html=html.replace('<script>', '<script>window.calls=[];window.ipc={postMessage:s=>calls.push(JSON.parse(s))}</script><script>',1)
 pkgs=json.loads((base/'packages.json').read_text())
@@ -95,7 +95,7 @@ with sync_playwright() as pw:
     assert p.locator('#badge').inner_text()=='1'
     assert p.locator('#items .primary').count()==1
     assert p.locator('.summary .newer').is_visible()
-    assert p.locator('.summary .newer').inner_text()=='0.2.0 → 0.2.1'
+    assert p.locator('.summary .newer').inner_text()=='0.2.0 → 0.2.2'
     shot("updates")
     render(dict(full,online=dict(checking=True)))
     assert p.locator('#items .primary').is_enabled()
@@ -108,7 +108,7 @@ with sync_playwright() as pw:
     data=state(['path','flow','pack','run','srez','clip'])
     remote=dict(connected=True,checking=False,checked=1797072840,issues={},offers={
         'native.path':dict(version="0.3.52",size=50000000,migration=True),
-        'native.hub':dict(version="0.3.1",size=35000000,migration=False)})
+        'native.hub':dict(version="0.4.1",size=35000000,migration=False)})
     def update(**state):
         render(dict(data,online=dict(remote,**state)))
     update(checking=True)
@@ -147,8 +147,56 @@ with sync_playwright() as pw:
     p.locator('dialog input').first.check()
     assert last()==dict(cmd='preferences',alphabetical=True,list=False)
     p.keyboard.press('Escape')
+    core=dict(settings=dict(shared=dict(theme="light",notifications=True),shortcuts={"native.flow":"F","native.path":"P"}),active=["native.path"],startup={a["id"]:a["id"]=="native.clip" for a in data["apps"]},broken=False)
+    core["startup"]["native.hub"]=False
+    profile=dict(data,core=core)
+    profile["apps"]=data["apps"]+[dict(id="native.hub",enabled=True,actions=["hub.open"],executable=r"C:\Apps\Hub.exe")]
+    render(profile)
+    p.click('[data-page="core"]')
+    def target(key):return p.locator('[data-focus="'+key+'"]')
+    assert target("theme-light").get_attribute("aria-pressed")=="true"
+    assert p.evaluate("getComputedStyle(document.documentElement).colorScheme")=="light"
+    shot("core-light")
+    target("theme-dark").click()
+    assert last()==dict(cmd='core',change=dict(kind='appearance',theme='dark'))
+    core["settings"]["shared"]["theme"]="dark"
+    p.emulate_media(color_scheme="light")
+    render(profile)
+    assert p.evaluate("getComputedStyle(document.documentElement).colorScheme")=="dark"
+    assert p.evaluate('document.activeElement.dataset.focus')=='theme-dark'
+    shot("core-dark")
+    target('notifications').click()
+    assert last()==dict(cmd='core',change=dict(kind='notifications',enabled=False))
+    target("tab-startup").click()
+    target("native.clip").click()
+    assert last()==dict(cmd='core',change=dict(kind='startup',id='native.clip',enabled=False))
+    target("tab-keys").click()
+    assert "заняты" in p.locator('#items').inner_text()
+    shot('core-keys')
+    target("native.flow").click()
+    assert p.locator('option[value="P"]').is_disabled()
+    p.select_option('.key-choice','G')
+    p.click("dialog .primary")
+    assert last()==dict(cmd='core',change=dict(kind='shortcut',id='native.flow',key='G'))
+    target("native.path").click()
+    p.click("dialog .simple")
+    assert last()['change']['key'] is None
+    target('tab-health').click()
+    p.locator('.diagnostic summary').nth(1).click()
+    assert 'path.folder.open' in p.locator('details[open]').inner_text()
+    shot("core-health")
+    target("tab-general").click()
+    render(dict(profile,core=dict(core,broken=True)))
+    assert target("theme-light").is_disabled()
+    render(profile)
     for width in (1104,878,722,650,591,535,444,395,1440):
         p.set_viewport_size(dict(width=width,height=740))
+        render(profile)
+        p.click('[data-page="core"]')
+        for part in ('startup','keys','health','general'):
+            target('tab-'+part).click()
+            assert p.evaluate('["header","main",".core-body"].every(s=>{let e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})'),(width,part)
+        if width==444:shot('core-narrow')
         p.click('[data-page="updates"]')
         update(ready='native.path')
         assert p.locator('main').evaluate('e=>e.scrollWidth<=e.clientWidth+1')

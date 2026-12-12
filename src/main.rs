@@ -9,6 +9,8 @@ use std::io;
 #[cfg(windows)]
 mod account;
 #[cfg(windows)]
+mod control;
+#[cfg(windows)]
 mod online;
 #[cfg(any(windows, test))]
 mod packages;
@@ -20,6 +22,10 @@ const ID: &str = "native.hub";
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     Refresh,
+    #[cfg(windows)]
+    Core {
+        change: control::Change,
+    },
     #[cfg(windows)]
     Preferences {
         list: bool,
@@ -92,7 +98,8 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
             return Ok("Открыты параметры Windows");
         }
         #[cfg(windows)]
-        Command::CheckUpdates
+        Command::Core { .. }
+        | Command::CheckUpdates
         | Command::AutoCheck { .. }
         | Command::Connect
         | Command::Disconnect
@@ -156,6 +163,14 @@ mod versions;
 #[cfg(windows)]
 mod window;
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--native-remove-startup")
+    {
+        control::remove_own_startup();
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--native-register")

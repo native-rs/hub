@@ -174,7 +174,7 @@ mod tests {
         app.executable = PathBuf::from("Programs/native/Flow Preview/Flow.exe");
         assert!(eligible(id, p, Some(&app), Some("0.2.0")));
         assert!(!eligible(id, p, Some(&app), None));
-        assert!(!eligible(id, p, Some(&app), Some("0.2.1")));
+        assert!(!eligible(id, p, Some(&app), Some("0.2.2")));
     }
     #[test]
     fn altered_installers_are_rejected() {

@@ -13,7 +13,7 @@ const products=[
   ["ctrl","Ctrl","system","Быстрые настройки","Планируется панель частых настроек поверх рабочего стола.","переключатели"]
 ].map(([key,name,group,help,about,tags])=>({key,id:"native."+key,name,group,help,about,tags}));
 const planned=new Set(["shift","ctrl"]);
-const pages={apps:"Приложения",links:"Связи",updates:"Обновления"};
+const pages={core:"Core",apps:"Приложения",links:"Связи",updates:"Обновления"};
 let page="apps", group="all", view="grid", sort=false;
 let payload={apps:[],packages:{},versions:{}}, flow="", initialized=false;
 let toastTimer, menuTarget, modalTarget, pending="";
@@ -178,7 +178,8 @@ function settings(){
   const checkbox=el("input");checkbox.type="checkbox";checkbox.checked=sort;
   checkbox.onchange=()=>{sort=checkbox.checked;save();draw()};
   sortRow.append(checkbox);
-  dialog.append(sortRow,accountSettings(),el("p","muted","Тема следует настройкам Windows. Удалить приложения можно в системном списке."),
+  dialog.append(sortRow,accountSettings(),el("p","muted","Тема и сочетания клавиш настраиваются в Core."),
+    button("Открыть Core",()=>{dialog.close();navigate("core")},"simple","settings"),
     button("Установленные приложения Windows",()=>send("installed_apps"),"simple","arrow"),
     el("p","muted","native. Hub  "+HUB_VERSION+"  ·  Windows x64"));
   dialog.showModal();
@@ -194,6 +195,7 @@ function section(name,groupItems,cls=""){
 }
 function draw(){
   const focused=document.activeElement;
+  const coreFocus=focused?.dataset.focus;
   const focusId=focused?.closest("article")?.dataset.id;
   const focusIndex=focusId?[...focused.closest("article").querySelectorAll("button")].indexOf(focused):-1;
   if(menu.matches(":popover-open"))menu.hidePopover();
@@ -204,13 +206,22 @@ function draw(){
   document.querySelectorAll("[data-page]").forEach(b=>b.setAttribute("aria-current",b.dataset.page===page?"page":"false"));
   document.querySelectorAll("[data-group]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.group===group));
   document.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===view));
-  $("filters").hidden=page!=="apps";$("views").hidden=page==="links";
+  $("filters").hidden=page!=="apps";$("views").hidden=page==="links"||page==="core";
+  document.querySelector(".search").hidden=page==="core";
+  $("settings").classList.toggle("end",page==="core");
+  document.querySelector(".toolbar").hidden=page==="core";
   $("page-title").hidden=page==="apps";$("page-title").textContent=pages[page];
   $("subtitle").hidden=page!=="links";
   $("subtitle").textContent=page==="links"?"Отключённое приложение можно запускать отдельно. Другие компоненты native. перестанут его вызывать.":"";
   items.className=page==="links"?"list links":view;
   items.replaceChildren();
   showUpdates();
+  if(page==="core"){
+    items.className="core";
+    drawCore(all);
+    if(coreFocus)items.querySelector('[data-focus="'+CSS.escape(coreFocus)+'"]')?.focus({preventScroll:true});
+    return;
+  }
   const q=query.value.trim().toLocaleLowerCase("ru");
   const visible=all.filter(p=>(page!=="apps"||group==="all"||p.group===group)&&
     [p.name,p.help,p.key,p.tags].join(" ").toLocaleLowerCase("ru").includes(q));
@@ -252,7 +263,10 @@ window.render=data=>{
   pending="";
   const snapshot=d=>JSON.stringify({...d,online:{...d.online,percent:0},status:null,flow:null,preferences:null});
   const changed=snapshot(payload)!==snapshot(data);
-  payload=data;window.updateFlow(data.flow);notify(data.status);
+  payload=data;window.updateFlow(data.flow);
+  const shared=data.core?.settings?.shared;
+  document.documentElement.dataset.theme=shared?.theme||"system";
+  if(shared?.notifications!==false||!["Команда передана","Связь включена","Связь отключена. Файлы и настройки сохранены.","Мастер завершил работу","Папка открыта"].includes(data.status))notify(data.status);
   if(!changed)updateProgress();
   if(changed){
     draw();
@@ -285,7 +299,7 @@ document.addEventListener("keydown",e=>{
     if(["ArrowDown","ArrowUp"].includes(e.key)){e.preventDefault();keys[(keys.indexOf(document.activeElement)+(e.key==="ArrowDown"?1:-1)+keys.length)%keys.length].focus()}
     return;
   }
-  if(e.ctrlKey&&["KeyK","KeyF"].includes(e.code)){e.preventDefault();query.focus();query.select()}
+  if(e.ctrlKey&&["KeyK","KeyF"].includes(e.code)){e.preventDefault();if(page==="core")navigate("apps");query.focus();query.select()}
   if(e.key==="Escape"&&query.value){query.value="";query.oninput()}
   if(e.key==="F5"){e.preventDefault();refresh()}
 });
