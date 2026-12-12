@@ -1,6 +1,6 @@
 Unicode true
 !ifndef PREVIEW_VERSION
-!define PREVIEW_VERSION "0.6.0"
+!define PREVIEW_VERSION "0.6.2"
 !endif
 RequestExecutionLevel user
 ManifestDPIAware true
@@ -69,7 +69,8 @@ Section
   File "dist\packages\Flow-Preview-Setup-0.3.0-x64.exe"
   File "dist\packages\Run-Preview-Setup-0.2.0-x64.exe"
   File "dist\packages\Srez-Preview-Setup-0.1.16-x64.exe"
-  File "dist\packages\Clip-Preview-Setup-0.9.0-x64.exe"
+  Delete "$INSTDIR\packages\Clip-Preview-Setup-0.9.0-x64.exe"
+  File "dist\packages\Clip-Preview-Setup-0.9.1-x64.exe"
   File "dist\packages\Pack-Preview-Setup-0.3.0-x64.exe"
   File "dist\packages\Peek-Preview-Setup-0.1.0-x64.exe"
   File "dist\packages\Find-Preview-Setup-0.1.0-x64.exe"
@@ -110,7 +111,7 @@ Section "Uninstall"
   Delete "$INSTDIR\packages\Disk-Preview-Setup-0.1.0-x64.exe"
   Delete "$INSTDIR\packages\Run-Preview-Setup-0.2.0-x64.exe"
   Delete "$INSTDIR\packages\Srez-Preview-Setup-0.1.16-x64.exe"
-  Delete "$INSTDIR\packages\Clip-Preview-Setup-0.9.0-x64.exe"
+  Delete "$INSTDIR\packages\Clip-Preview-Setup-0.9.1-x64.exe"
   Delete "$INSTDIR\packages\Pack-Preview-Setup-0.3.0-x64.exe"
   RMDir "$INSTDIR\packages"
   Delete "$INSTDIR\gpui-apache.txt"

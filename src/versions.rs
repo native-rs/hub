@@ -98,6 +98,9 @@ pub fn version(app: &Installation) -> Option<String> {
             "native.Path.Preview.Setup",
             "native.Path.Preview.Local",
         ],
+        "native.peek" => &["native.Peek.Preview"],
+        "native.find" => &["native.Find.Preview"],
+        "native.disk" => &["native.Disk.Preview"],
         "native.flow" => &["native.Flow", "native.Flow.Preview"],
         "native.pack" => &["native.Pack", "native.Pack.Preview"],
         "native.run" => &["native.Run", "native.Run.Preview"],
@@ -128,7 +131,12 @@ pub fn target(
         };
         (env!("CARGO_PKG_VERSION").to_string(), channel)
     } else {
-        let app = catalog.find(id)?;
+        let Some(app) = catalog.find(id) else {
+            // Only official packages can be installed from the network.
+            return crate::packages::ids().iter().any(|key| key == id).then(|| Target {
+                id: id.into(), version: "0.0.0".into(), channel: Preview,
+            });
+        };
         let version = version(&app)?;
         let channel = match id {
             "native.path"
@@ -136,6 +144,7 @@ pub fn target(
             {
                 Rebuilt
             }
+            "native.path" if installed_version(&app.executable, "native.Path.Preview.Local").is_some() => Preview,
             "native.path" if installed_version(&app.executable, "native.Path").is_none() => Legacy,
             _ if preview_key(id)
                 .is_some_and(|key| installed_version(&app.executable, key).is_some()) =>
@@ -156,6 +165,9 @@ pub fn target(
 
 fn preview_key(id: &str) -> Option<&'static str> {
     match id {
+        "native.peek" => Some("native.Peek.Preview"),
+        "native.find" => Some("native.Find.Preview"),
+        "native.disk" => Some("native.Disk.Preview"),
         "native.run" => Some("native.Run.Preview"),
         "native.pack" => Some("native.Pack.Preview"),
         "native.srez" => Some("native.Srez.Preview"),

@@ -1,7 +1,7 @@
 [Setup]
 AppId=native.Hub
 AppName=Hub
-AppVersion=0.6.0
+AppVersion=0.6.2
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Hub
 DefaultGroupName=native.
@@ -14,7 +14,7 @@ WizardStyle=modern
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Hub.exe
 OutputDir=dist
-OutputBaseFilename=Hub-Setup-0.6.0-x64
+OutputBaseFilename=Hub-Setup-0.6.2-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
