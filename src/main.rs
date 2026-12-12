@@ -11,6 +11,7 @@ const ID: &str = "native.hub";
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     Refresh,
+    InstalledApps,
     Open { id: String },
     Folder { id: String },
     Link { id: String, enabled: bool },
@@ -21,6 +22,26 @@ enum Command {
 
 fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     let req = match cmd {
+        Command::InstalledApps => {
+            #[cfg(windows)]
+            {
+                use windows_sys::{Win32::UI::Shell::ShellExecuteW, w};
+                let result = unsafe {
+                    ShellExecuteW(
+                        std::ptr::null_mut(),
+                        w!("open"),
+                        w!("ms-settings:appsfeatures"),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        1,
+                    )
+                };
+                if result as isize <= 32 {
+                    return Err(io::Error::other("Windows Settings"));
+                }
+            }
+            return Ok("Открыты параметры Windows");
+        }
         Command::Refresh => return Ok(""),
         Command::Link { id, enabled } => {
             if id == ID || c.find(&id).is_none() {
@@ -69,6 +90,8 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         _ => Err(io::ErrorKind::NotFound.into()),
     }
 }
+#[cfg(windows)]
+mod versions;
 #[cfg(windows)]
 mod window;
 fn main() {

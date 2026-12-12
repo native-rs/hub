@@ -9,7 +9,7 @@ function button(text,cls,cmd,params){
  const b=node("button",cls,text);b.type="button";b.onclick=()=>send(cmd,params);
  b.dataset.key=cmd+JSON.stringify(params);return b
 }
-let apps=[],selected=0;
+let apps=[],selected=0,versions={};
 function choose(i){
  const buttons=items.querySelectorAll(".result");
  if(!buttons.length){query.removeAttribute("aria-activedescendant");return}
@@ -43,7 +43,10 @@ function draw(){
   }
   if(!match(app.name+" "+help+" "+app.id))continue;
   const row=node("section","row"),label=node("div","label"),controls=node("div","controls");
-  label.append(node("div","title",app.name),node("div","detail",app.enabled?help:"Связь отключена"));
+  const title=node("div","title",app.name);
+  if(versions[app.id])title.append(node("span","version",versions[app.id]));
+  const description=!app.enabled?"Связь отключена":app.actions.length?help:"Доступен только запуск";
+  label.append(title,node("div","detail",description));
   const toggle=button("","switch","link",{id:app.id,enabled:!app.enabled});
   toggle.dataset.key="link-"+app.id;
   toggle.setAttribute("role","switch");toggle.setAttribute("aria-checked",String(app.enabled));
@@ -70,9 +73,10 @@ function draw(){
  if(focus)Array.from(items.querySelectorAll("button")).find(el=>el.dataset.key===focus)?.focus({preventScroll:true});
 }
 window.render=payload=>{
- apps=payload.apps;byId("status").textContent=payload.status||(launcher?"Поиск по названию и действию":"Связи на этом компьютере");draw()
+ versions=payload.versions||{};apps=payload.apps;byId("status").textContent=payload.status||(launcher?"Поиск по названию и действию":"Связи на этом компьютере");draw()
 };
 query.oninput=()=>{selected=0;draw()};
+byId("installed").onclick=()=>send("installed_apps");
 byId("reload").onclick=()=>send("refresh");
 if(launcher){
  query.placeholder="Приложение или команда";query.setAttribute("role","combobox");query.setAttribute("aria-expanded","true");

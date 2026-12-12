@@ -213,7 +213,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     (items, "")
                 }
             };
-            let payload = serde_json::json!({"apps":apps,"status":status});
+            let versions: std::collections::BTreeMap<_, _> = apps
+                .iter()
+                .filter_map(|app| crate::versions::version(app).map(|v| (&app.id, v)))
+                .collect();
+            let payload = serde_json::json!({"apps":apps,"status":status,"versions":versions});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }

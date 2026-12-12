@@ -28,6 +28,8 @@ jobs:
           $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$dir`"" -PassThru -Wait
           if ($p.ExitCode -or !(Test-Path "$dir\Hub.exe")) { throw 'installation failed' }
           if ((Get-Content "$env:LOCALAPPDATA\native\components\native.hub.path" -Raw) -ne "$dir\Hub.exe") {throw 'registration failed'}
+          cargo test --locked hub_setup_version -- --ignored
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Set-Content -Path "$dir\user.txt" -Value keep
           $app = Start-Process "$dir\Hub.exe" -PassThru
           try {
