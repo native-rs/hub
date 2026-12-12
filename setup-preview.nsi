@@ -1,0 +1,83 @@
+Unicode true
+RequestExecutionLevel user
+ManifestDPIAware true
+SetCompressor lzma
+!include "MUI2.nsh"
+!include "x64.nsh"
+!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub.Preview_is1"
+!define PROGRAM "target\x86_64-pc-windows-gnu\release"
+Name "Hub Preview 0.2.0"
+Caption "native. / Hub"
+OutFile "dist\Hub-Preview-Setup-0.2.0-x64.exe"
+InstallDir "$LOCALAPPDATA\Programs\native\Hub Preview"
+!define MUI_ICON "assets\mark.ico"
+!define MUI_UNICON "assets\mark.ico"
+!define MUI_WELCOMEPAGE_TITLE "native. Hub"
+!define MUI_WELCOMEPAGE_TEXT "Каталог приложений для Windows 11.$\r$\n$\r$\nУстановится только Hub. В комплекте есть шесть мастеров установки. Выбери нужные приложения в каталоге после запуска.$\r$\n$\r$\nДля работы требуется Microsoft Edge WebView2 Runtime. Закрой предыдущую версию Hub."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Hub.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Открыть Hub"
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "Russian"
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "Нужна 64-разрядная версия Windows 11."
+    Abort
+  ${EndIf}
+FunctionEnd
+Section
+  SetRegView 64
+  SetShellVarContext current
+  SetOutPath "$INSTDIR"
+  File "${PROGRAM}\Hub.exe"
+  File "${PROGRAM}\WebView2Loader.dll"
+  SetOutPath "$INSTDIR\packages"
+  File "dist\packages\Path-Preview-Setup-0.3.1-x64.exe"
+  File "dist\packages\Flow-Preview-Setup-0.2.1-x64.exe"
+  File "dist\packages\Run-Setup-0.1.0-x64.exe"
+  File "dist\packages\SrezSetup-0.1.14-x64.exe"
+  File "dist\packages\Clip-Setup-0.7.0.exe"
+  File "dist\packages\Pack-Setup-0.1.2-x64.exe"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "${ARP}" "DisplayName" "Hub Preview"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.2.0"
+  WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Hub.exe"
+  WriteRegStr HKCU "${ARP}" "Publisher" "native."
+  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  CreateDirectory "$SMPROGRAMS\native."
+  CreateShortcut "$SMPROGRAMS\native.\Hub Preview.lnk" "$INSTDIR\Hub.exe"
+  ClearErrors
+  ExecWait '"$INSTDIR\Hub.exe" --native-register' $0
+  IfErrors failed
+  StrCmp $0 0 ok
+  failed:
+    MessageBox MB_OK|MB_ICONSTOP "Не удалось зарегистрировать Hub."
+    Abort
+  ok:
+SectionEnd
+Section "Uninstall"
+  SetRegView 64
+  SetShellVarContext current
+  ClearErrors
+  Delete "$INSTDIR\Hub.exe"
+  IfErrors 0 +3
+  MessageBox MB_OK|MB_ICONSTOP "Закрой Hub и повтори удаление."
+  Abort
+  Delete "$SMPROGRAMS\native.\Hub Preview.lnk"
+  Delete "$INSTDIR\packages\Path-Preview-Setup-0.3.1-x64.exe"
+  Delete "$INSTDIR\packages\Flow-Preview-Setup-0.2.1-x64.exe"
+  Delete "$INSTDIR\packages\Run-Setup-0.1.0-x64.exe"
+  Delete "$INSTDIR\packages\SrezSetup-0.1.14-x64.exe"
+  Delete "$INSTDIR\packages\Clip-Setup-0.7.0.exe"
+  Delete "$INSTDIR\packages\Pack-Setup-0.1.2-x64.exe"
+  RMDir "$INSTDIR\packages"
+  Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${ARP}"
+SectionEnd

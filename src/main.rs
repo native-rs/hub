@@ -6,17 +6,38 @@ use native_contracts::{
 use serde::Deserialize;
 use std::io;
 
+#[cfg(any(windows, test))]
+mod packages;
+
 const ID: &str = "native.hub";
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     Refresh,
+    #[cfg(windows)]
+    Preferences {
+        list: bool,
+        alphabetical: bool,
+    },
+    #[cfg(windows)]
+    Install {
+        id: String,
+    },
     InstalledApps,
-    Open { id: String },
-    Folder { id: String },
-    Link { id: String, enabled: bool },
+    Open {
+        id: String,
+    },
+    Folder {
+        id: String,
+    },
+    Link {
+        id: String,
+        enabled: bool,
+    },
     Capture,
-    Pause { paused: bool },
+    Pause {
+        paused: bool,
+    },
     Settings,
 }
 
@@ -41,6 +62,10 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
                 }
             }
             return Ok("Открыты параметры Windows");
+        }
+        #[cfg(windows)]
+        Command::Install { .. } | Command::Preferences { .. } => {
+            return Err(io::ErrorKind::InvalidInput.into());
         }
         Command::Refresh => return Ok(""),
         Command::Link { id, enabled } => {

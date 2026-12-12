@@ -34,8 +34,13 @@ fn read(key: &[u16], field: &str) -> Option<String> {
 
 fn installed_version(exe: &Path, id: &str) -> Option<String> {
     let parent = exe.parent()?;
+    let suffix = if id == "native.Path.Preview.Local" {
+        ""
+    } else {
+        "_is1"
+    };
     let key = wide(OsStr::new(&format!(
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}_is1"
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}{suffix}"
     )));
     let dir = read(&key, "InstallLocation")?;
     if Path::new(&dir) != parent {
@@ -81,7 +86,11 @@ fn file_version(path: &Path) -> Option<String> {
 }
 pub fn version(app: &Installation) -> Option<String> {
     let ids: &[&str] = match app.id.as_str() {
-        "native.path" => &["native.Path", "native.Path.Preview.Setup"],
+        "native.path" => &[
+            "native.Path",
+            "native.Path.Preview.Setup",
+            "native.Path.Preview.Local",
+        ],
         "native.flow" => &["native.Flow", "native.Flow.Preview"],
         "native.pack" => &["native.Pack"],
         "native.run" => &["native.Run"],

@@ -23,6 +23,12 @@ use windows_sys::{
     w,
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows};
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Preferences {
+    list: bool,
+    alphabetical: bool,
+}
+
 struct Host(NonZeroIsize);
 impl HasWindowHandle for Host {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
@@ -88,7 +94,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp as *mut MINMAXINFO);
-                info.ptMinTrackSize = POINT { x: 440, y: 350 };
+                let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+                info.ptMinTrackSize = POINT {
+                    x: 460 * dpi / 96,
+                    y: 420 * dpi / 96,
+                };
                 0
             }
             WM_DESTROY => {
@@ -135,20 +145,35 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Err(io::Error::last_os_error().into());
         }
         let dpi = GetDpiForSystem() as i32;
-        let (width, height) = if ID == "native.run" {
-            (580, 420)
+        let mut area = RECT::default();
+        let valid =
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0) != 0;
+        let (x, y, width, height) = if valid {
+            let w = (1120 * dpi / 96).min(area.right - area.left);
+            let h = (808 * dpi / 96).min(area.bottom - area.top);
+            (
+                area.left + (area.right - area.left - w) / 2,
+                area.top + (area.bottom - area.top - h) / 2,
+                w,
+                h,
+            )
         } else {
-            (760, 560)
+            (
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                1120 * dpi / 96,
+                808 * dpi / 96,
+            )
         };
         CreateWindowExW(
             0,
             CLASS,
             w!("native. / Hub"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            width * dpi / 96,
-            height * dpi / 96,
+            x,
+            y,
+            width,
+            height,
             null_mut(),
             null_mut(),
             module,
@@ -169,8 +194,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let html = include_str!("../ui/index.html")
         .replace("__TOKENS__", include_str!("../ui/native-ui.v2.css"))
         .replace("__STYLE__", include_str!("../ui/style.css"))
+        .replace("__ICONS__", include_str!("../ui/icons.js"))
         .replace("__SCRIPT__", include_str!("../ui/script.js"))
-        .replace("__ID__", ID);
+        .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
     let view = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_html(html)
         .with_browser_accelerator_keys(false)
@@ -179,10 +205,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_navigation_handler(|s| s == "about:blank" || s.starts_with("data:text/html"))
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
-            if req.body().len() < 1024 {
-                if let Ok(cmd) = serde_json::from_str(req.body()) {
-                    let _ = send.try_send(cmd);
-                }
+            if req.body().len() < 1024
+                && let Ok(cmd) = serde_json::from_str(req.body())
+            {
+                let _ = send.try_send(cmd);
             }
         })
         .build_as_child(&host)?;
@@ -193,47 +219,115 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     std::thread::spawn(move || {
         let mut previous = None;
+        let mut active: Option<(String, std::process::Child)> = None;
+        let prefs_path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join("native/native.hub/catalog.json");
+        let mut preferences = std::fs::read(&prefs_path)
+            .ok()
+            .filter(|v| v.len() < 512)
+            .and_then(|v| serde_json::from_slice::<Preferences>(&v).ok())
+            .unwrap_or_default();
+        let mut last_scan = std::time::Instant::now();
         let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
         loop {
-            let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
+            let delay = if active.is_some() {
+                Duration::from_millis(450)
+            } else {
+                Duration::from_secs(2)
+            };
+            let mut status = "";
+            let mut refresh = match events.recv_timeout(delay) {
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => false,
+                Ok(Command::Preferences { list, alphabetical }) => {
+                    preferences = Preferences { list, alphabetical };
+                    if std::fs::create_dir_all(prefs_path.parent().unwrap())
+                        .and_then(|_| {
+                            std::fs::write(&prefs_path, serde_json::to_vec(&preferences)?)
+                        })
+                        .is_err()
+                    {
+                        status = "Не удалось сохранить вид каталога";
+                    }
+                    true
+                }
+                Ok(Command::Install { id }) => {
+                    if active.is_some() {
+                        status = "Заверши текущую установку";
+                    } else {
+                        match packages::start(&catalog, &id) {
+                            Ok(child) => active = Some((id, child)),
+                            Err(e) => {
+                                status = match e.kind() {
+                                    io::ErrorKind::AlreadyExists => {
+                                        "Обновление не подходит для установленной версии."
+                                    }
+                                    io::ErrorKind::InvalidData => {
+                                        "Файл изменён. Распакуй комплект заново."
+                                    }
+                                    io::ErrorKind::NotFound => {
+                                        "Установщик отсутствует в комплекте."
+                                    }
+                                    _ => "Не удалось запустить установщик.",
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+                Ok(Command::Refresh) => true,
                 Ok(cmd) => {
-                    let status = perform(&catalog, cmd).unwrap_or_else(|e| {
+                    status = perform(&catalog, cmd).unwrap_or_else(|e| {
                         if e.kind() == io::ErrorKind::PermissionDenied {
                             "Связь отключена"
                         } else {
-                            "Не удалось выполнить команду. Проверьте установку."
+                            "Не удалось выполнить команду. Проверь установку."
                         }
                     });
-                    (catalog.list(), status)
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let Some(items) = subscription.poll(&catalog) else {
-                        let current = flow_label(&catalog);
-                        if current != previous {
-                            let payload = serde_json::json!(current);
-                            if publish
-                                .send(format!("window.updateFlow({payload})"))
-                                .is_err()
-                            {
-                                break;
-                            }
-                            unsafe {
-                                PostMessageW(target as HWND, UPDATE, 0, 0);
-                            }
-                            previous = current;
-                        }
-                        continue;
-                    };
-                    (items, "")
+                    true
                 }
             };
+            if let Some((_, child)) = &mut active {
+                match child.try_wait() {
+                    Ok(None) => {}
+                    result => {
+                        status = if result.is_ok_and(|s| s.is_some_and(|x| x.success())) {
+                            "Мастер завершил работу"
+                        } else {
+                            "Установка отменена или прервана"
+                        };
+                        active = None;
+                        refresh = true;
+                    }
+                }
+            }
+            let changed = subscription.poll(&catalog);
+            let current = flow_label(&catalog);
+            if !refresh && changed.is_none() && last_scan.elapsed() < Duration::from_secs(20) {
+                if previous != current {
+                    let payload = serde_json::json!(current);
+                    if publish
+                        .send(format!("window.updateFlow({payload})"))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    unsafe {
+                        PostMessageW(target as HWND, UPDATE, 0, 0);
+                    }
+                    previous = current;
+                }
+                continue;
+            }
+            last_scan = std::time::Instant::now();
+            let apps = changed.unwrap_or_else(|| catalog.list());
             let versions: std::collections::BTreeMap<_, _> = apps
                 .iter()
                 .filter_map(|app| crate::versions::version(app).map(|v| (&app.id, v)))
                 .collect();
-            previous = flow_label(&catalog);
-            let payload = serde_json::json!({"apps":apps,"flow":previous,"status":status,"versions":versions});
+            let packages = packages::inventory(&apps, &versions);
+            previous = current;
+            let payload = serde_json::json!({"preferences":preferences,"apps":apps,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }
@@ -285,6 +379,7 @@ fn flow_label(c: &Catalog) -> Option<String> {
         }
         "running" => "Передача файлов",
         "verifying" => "Проверка копии",
+        "finishing" => "Завершение",
         "scanning" => "Подготовка файлов",
         "queued" => "В очереди",
         "conflict" => "Совпадают имена",

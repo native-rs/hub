@@ -1,0 +1,38 @@
+{
+  "native.path": {
+    "version": "0.3.1",
+    "file": "Path-Preview-Setup-0.3.1-x64.exe",
+    "size": 10187977,
+    "sha256": "3788bc92616ef4e13ee91e37bc3144a05b6fd391e2420d8a406e4d87c7aadf63"
+  },
+  "native.flow": {
+    "version": "0.2.1",
+    "file": "Flow-Preview-Setup-0.2.1-x64.exe",
+    "size": 1324340,
+    "sha256": "3d053bd5000e8d55f9b332e614c534a3df3a11df84f770d2a6d66136cfcda1dd"
+  },
+  "native.run": {
+    "version": "0.1.0",
+    "file": "Run-Setup-0.1.0-x64.exe",
+    "size": 2443273,
+    "sha256": "cc3c6ddcafb102ca8537661888f9173154fcbca4bc5705faea46c859cf585228"
+  },
+  "native.srez": {
+    "version": "0.1.14",
+    "file": "SrezSetup-0.1.14-x64.exe",
+    "size": 17619456,
+    "sha256": "d4ce44dea161af1f33186aff7c1e8a421e7ab6228b34c386a01bf5a5e148e8b1"
+  },
+  "native.clip": {
+    "version": "0.7.0",
+    "file": "Clip-Setup-0.7.0.exe",
+    "size": 2975086,
+    "sha256": "2f349c12196c3376136c0939c647241bba99b8f1c17e2d8eb4c81a8ea9eab282"
+  },
+  "native.pack": {
+    "version": "0.1.2",
+    "file": "Pack-Setup-0.1.2-x64.exe",
+    "size": 6349032,
+    "sha256": "4dcfa0ffb48451c272b3949e9fb89719c0092be7dbd16ef6988f259110ad8bc7"
+  }
+}

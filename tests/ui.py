@@ -1,0 +1,119 @@
+"""Browser tests for Hub. Prototype data stays outside the shipped UI."""
+from pathlib import Path
+import os,json,shutil
+from playwright.sync_api import sync_playwright
+base=Path(__file__).resolve().parents[1]
+src=base/'ui'
+html=(src/'index.html').read_text().replace('__VERSION__','0.2.0')
+for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('SCRIPT','script.js')]:
+    html=html.replace('__'+token+'__',(src/file).read_text())
+html=html.replace('<script>', '<script>window.calls=[];window.ipc={postMessage:s=>calls.push(JSON.parse(s))}</script><script>',1)
+pkgs=json.loads((base/'packages.json').read_text())
+actions={'path':['path.folder.open'],'flow':['flow.transfer.get_status'],'pack':['pack.archive.open'],'clip':['clip.history.pause'],'srez':['srez.capture.open','srez.settings.open']}
+def state(keys):
+    apps=[dict(id='native.'+k,actions=actions.get(k,[]),executable='C:\\Apps\\'+k+'.exe',enabled=True) for k in keys]
+    return dict(apps=apps,packages={k:dict(**v,available=True,usable=k.split('.')[1] not in keys) for k,v in pkgs.items()},versions={a['id']:pkgs[a['id']]['version'] for a in apps})
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),args=['--no-sandbox','--disable-gpu'])
+    errors=[]
+    p=browser.new_page(viewport=dict(width=1104,height=765),color_scheme="light",device_scale_factor=float(os.getenv('SCALE','1')),reduced_motion="reduce")
+    p.set_default_timeout(2500)
+    p.on('pageerror',lambda e: errors.append(str(e)))
+    p.set_content(html)
+    def render(d):p.evaluate('d=>window.render(d)',d)
+    def shot(name):
+        if folder:=os.getenv("SHOTS"):
+            p.screenshot(path=str(Path(folder)/('hub-'+name+'.png')))
+    demo=state(['path','flow','pack'])
+    render(demo)
+    p.evaluate('document.fonts.ready')
+    assert p.locator('.help').evaluate_all("labels=>labels.every(l=>l.clientHeight<24)")
+    shot("light")
+    p.emulate_media(color_scheme="dark")
+    shot("dark")
+
+    assert p.locator('.card').count()==8
+
+    p.click('[data-view="list"]')
+    p.set_viewport_size(dict(width=1104,height=860))
+    shot("list")
+    p.set_viewport_size(dict(width=1104,height=765))
+    p.click('[data-page="links"]')
+    shot("links")
+    def last():
+        return p.evaluate("calls.at(-1)")
+    def click(key, selector):
+        p.locator('[data-id="native.'+key+'"] '+selector).click()
+    click("flow",".switch")
+    assert last()==dict(cmd='link',id='native.flow',enabled=False)
+    p.click('[data-page="apps"]')
+    p.click('[data-view="grid"]')
+    click('path','.launch')
+    assert last()==dict(cmd='open',id='native.path')
+    click('srez','.primary')
+    assert last()==dict(cmd='install',id='native.srez')
+    render(dict(demo,installing='native.srez'))
+    assert p.locator('#items .primary:disabled').count()==3
+    render(demo)
+    click('flow','.more')
+    p.evaluate("updateFlow('Передача · 67 %')")
+    assert p.locator('#menu').is_visible()
+    assert p.locator('[data-flow]').inner_text()=='Передача · 67 %'
+    p.locator('#menu button').nth(1).click()
+    assert last()==dict(cmd='folder',id='native.flow')
+    click('ctrl','.summary')
+    assert p.locator('dialog').is_visible()
+    assert p.locator('dialog .primary').count()==0
+    p.keyboard.press('Escape')
+    p.keyboard.press('Control+k')
+    p.keyboard.type('zip')
+    assert p.locator('.card').count()==2
+    p.fill('#query','буфер')
+    assert p.locator('.card').count()==1
+    p.keyboard.press("Enter")
+    assert p.locator('#dialog-title').inner_text()=='Clip'
+    p.keyboard.press("Escape")
+    p.keyboard.press("Escape")
+    p.click('[data-group="tools"]')
+    assert p.locator('.card').count()==2
+    p.click('[data-group="all"]')
+    render(state([]))
+    assert p.locator('#items .primary').count()==6
+    shot('fresh')
+    full=state(['srez','path','flow','clip','run','pack'])
+    full["versions"]["native.flow"]="0.2.0"
+    full["packages"]["native.flow"]["usable"]=True
+    full["apps"][1]["enabled"]=False
+    render(full)
+    click('srez','.more')
+    p.locator("#menu").get_by_text('Сделать снимок').click()
+    assert last()==dict(cmd='capture')
+    click('clip','.more')
+    p.locator("#menu").get_by_text('Приостановить историю').click()
+    assert last()==dict(cmd='pause',paused=True)
+    p.click('[data-page="updates"]')
+    assert p.locator('#badge').inner_text()=='1'
+    assert p.locator('#items .primary').count()==1
+    assert p.locator('.summary .newer').is_visible()
+    assert p.locator('.summary .newer').inner_text()=='0.2.0 → 0.2.1'
+    shot("updates")
+    p.click("#settings")
+    p.check('dialog input')
+    assert last()==dict(cmd='preferences',alphabetical=True,list=False)
+    p.keyboard.press('Escape')
+    for width in (1104,878,722,650,591,535,444,395,1440):
+        p.set_viewport_size(dict(width=width,height=740))
+        for mode in ('grid','list','links'):
+            p.click('[data-page="apps"]')
+            if mode=='links':p.click('[data-page="links"]')
+            else:p.click('[data-view="'+mode+'"]')
+            if width==444:shot("narrow-"+mode)
+            bad=p.evaluate("""() => [...document.querySelectorAll('header,.toolbar,article,.actions,.summary,.label,main,button')].filter(e=>e.scrollWidth>e.clientWidth+2||e.getBoundingClientRect().right>innerWidth+2).map(e=>[e.className,e.innerText.slice(0,20),e.scrollWidth,e.clientWidth])""")
+            if bad:errors.append([width,mode,bad[:4]])
+    p.set_viewport_size(dict(width=1104,height=765))
+    p.click('[data-page="apps"]')
+    render(dict(apps=[],packages={}))
+    assert not p.locator('#items .primary').count()
+    browser.close()
+    assert not errors,errors
+    print("Hub UI passed: grid, list, links, search, setup, versions, focus, 9 viewport widths")
