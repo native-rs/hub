@@ -166,10 +166,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .join(ID)
             .join("webview"),
     ));
-    let html = include_str!("../../ui/index.html")
-        .replace("__TOKENS__", include_str!("../../ui/native-ui.v2.css"))
-        .replace("__STYLE__", include_str!("../../ui/style.css"))
-        .replace("__SCRIPT__", include_str!("../../ui/script.js"))
+    let html = include_str!("../../run-ui/index.html")
+        .replace("__TOKENS__", include_str!("../../run-ui/native-ui.v2.css"))
+        .replace("__STYLE__", include_str!("../../run-ui/style.css"))
+        .replace("__SCRIPT__", include_str!("../../run-ui/script.js"))
         .replace("__ID__", ID);
     let view = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_html(html)

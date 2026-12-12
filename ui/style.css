@@ -47,3 +47,7 @@ body[data-id='native.run'] input{width:100%;height:38px;font-size:15px}
 .menu button{background:transparent;border:0;text-align:left;width:100%;height:34px}
 .menu button:hover{background:var(--native-hover)}
 @media(max-width:550px){.row .controls{width:100%;padding-left:48px}}
+
+.version{padding-left:8px;font-size:12px;font-weight:400;color:var(--native-muted);font-variant-numeric:tabular-nums}
+@media(max-width:440px){header{padding:0 10px}header button{padding:0 6px}.brand{font-size:15px}}
+@media(max-width:365px){header .brand{display:none}header{justify-content:flex-end}}
