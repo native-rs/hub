@@ -8,7 +8,6 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub const STOP: &str = "Загрузка отменена";
@@ -35,12 +34,22 @@ impl Target {
         match self.id.as_str() {
             "native.path" | "native.flow" | "native.pack" | "native.srez" | "native.clip"
             | "native.run" | "native.hub" => Ok(&self.id[7..]),
+            "native.peek" | "native.find" | "native.disk" => Ok("path"),
             _ => Err("Неизвестный компонент"),
         }
     }
     fn name(&self, v: &str) -> Result<String> {
         use Channel::*;
         Ok(match (self.repo()?, self.channel) {
+            ("path", Preview) => {
+                let app = match self.id.as_str() {
+                    "native.peek" => "Peek",
+                    "native.find" => "Find",
+                    "native.disk" => "Disk",
+                    _ => "Path",
+                };
+                format!("{app}-Preview-Setup-{v}-x64.exe")
+            }
             ("path", Stable) => format!("Path-Setup-{v}.exe"),
             ("path", Rebuilt | Legacy) => format!("Path-Rebuilt-Preview-Setup-{v}.exe"),
             ("run", Preview) => format!("Run-Preview-Setup-{v}-x64.exe"),
@@ -83,6 +92,7 @@ pub struct Offer {
     pub version: String,
     pub size: u64,
     pub migration: bool,
+    pub fresh: bool,
     #[serde(skip)]
     pub sha256: String,
     #[serde(skip)]
@@ -108,11 +118,27 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
         if r.draft || (r.prerelease && t.channel == Channel::Stable) {
             continue;
         }
-        let Some(v) = r.tag_name.strip_prefix('v') else {
-            continue;
+        // A lightweight release contains four independently versioned installers.
+        let light = t.repo()? == "path" && t.channel == Channel::Preview;
+        let tag = if light && r.tag_name != "v0.3.5" {
+            r.tag_name.strip_prefix("light-v")
+        } else {
+            r.tag_name.strip_prefix('v')
         };
-        let Some(parts) = number(v) else { continue };
-        let name = t.name(v)?;
+        let Some(tag) = tag.filter(|tag| number(tag).is_some()) else { continue };
+        let v = if light && t.id != "native.path" {
+            let prefix = t.name("")?.trim_end_matches("-x64.exe").to_owned();
+            let mut versions = r.assets.iter().filter_map(|a| {
+                a.name.strip_prefix(&prefix)?.strip_suffix("-x64.exe").filter(|v| number(v).is_some())
+            });
+            let Some(v) = versions.next() else { continue };
+            if versions.next().is_some() { return Err(UNVERIFIED); }
+            v.to_owned()
+        } else {
+            tag.to_owned()
+        };
+        let Some(parts) = number(&v) else { continue };
+        let name = t.name(&v)?;
         let mut assets = r.assets.into_iter().filter(|a| a.name == name);
         let Some(a) = assets.next() else { continue };
         compatible = true;
@@ -139,12 +165,13 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
         };
         best = Some(Offer {
             target: t.clone(),
-            version: v.into(),
+            version: v,
             asset: a.id,
             size: a.size,
             sha256: digest.to_ascii_lowercase(),
             name,
             migration: t.channel == Channel::Legacy,
+            fresh: t.version == "0.0.0",
         });
         incomplete = false;
     }
@@ -174,15 +201,16 @@ fn allowed_redirect(s: &str) -> bool {
 pub fn blocks_remaining_checks(message: &str) -> bool {
     matches!(
         message,
-        OFFLINE | "Проверь токен GitHub" | "Лимит GitHub. Повтори позже"
+        OFFLINE | "Лимит GitHub. Повтори позже"
     )
 }
 pub struct Client {
-    token: Option<Zeroizing<String>>,
+    // All four lightweight apps share the same feed. Cache only for a single check.
+    feeds: std::cell::RefCell<std::collections::BTreeMap<String, Vec<u8>>>,
 }
 impl Client {
-    pub fn new(token: Option<Zeroizing<String>>) -> Self {
-        Self { token }
+    pub fn new() -> Self {
+        Self { feeds: Default::default() }
     }
     fn request(&self, t: &Target, asset: Option<u64>) -> Result<impl Read> {
         let endpoint = format!(
@@ -196,7 +224,7 @@ impl Client {
                 300,
             ),
             None => (
-                format!("{endpoint}?per_page=30"),
+                format!("{endpoint}?per_page=100"),
                 "application/vnd.github+json",
                 16,
             ),
@@ -221,16 +249,10 @@ impl Client {
             .timeout_per_read(Some(Duration::from_secs(12)))
             .build()
             .into();
-        let mut req = agent
+        let req = agent
             .get(&url)
             .header("User-Agent", "native-hub")
             .header("Accept", accept);
-        if let Some(token) = self.token.as_deref() {
-            let mut auth = ureq::http::HeaderValue::from_str(&format!("Bearer {token}"))
-                .map_err(|_| "Проверь доступ GitHub")?;
-            auth.set_sensitive(true);
-            req = req.header("Authorization", auth);
-        }
         let mut reply = req.call().map_err(|_| OFFLINE)?;
         if asset.is_some() && reply.status().is_redirection() {
             let location = reply
@@ -248,7 +270,7 @@ impl Client {
         }
         match reply.status().as_u16() {
             200 => Ok(reply.into_body().into_reader()),
-            401 => Err("Проверь токен GitHub"),
+            401 => Err("GitHub отклонил запрос к публичному выпуску"),
             429 => Err("Лимит GitHub. Повтори позже"),
             403 if reply
                 .headers()
@@ -257,12 +279,22 @@ impl Client {
             {
                 Err("Лимит GitHub. Повтори позже")
             }
-            403 | 404 => Err("Нет доступа к выпуску"),
+            403 | 404 => Err("Выпуск недоступен на GitHub"),
             _ => Err("GitHub не вернул данные"),
         }
     }
     pub fn check(&self, t: &Target) -> Result<Option<Offer>> {
-        select(t, self.request(t, None)?)
+        let repo = t.repo()?;
+        let mut feeds = self.feeds.borrow_mut();
+        if !feeds.contains_key(repo) {
+            let mut bytes = Vec::new();
+            self.request(t, None)?.take(MAX_META + 1).read_to_end(&mut bytes).map_err(|_| OFFLINE)?;
+            if bytes.len() as u64 > MAX_META {
+                return Err("Слишком большой ответ GitHub");
+            }
+            feeds.insert(repo.to_owned(), bytes);
+        }
+        select(t, feeds[repo].as_slice())
     }
     pub fn download(
         &self,
@@ -507,9 +539,9 @@ mod tests {
         }
     }
     #[test]
-    fn distinguish_global_errors_from_one_private_repo() {
+    fn distinguish_global_errors_from_one_unavailable_release() {
         assert!(blocks_remaining_checks(OFFLINE));
-        assert!(!blocks_remaining_checks("Нет доступа к выпуску"));
+        assert!(!blocks_remaining_checks("Выпуск недоступен на GitHub"));
         assert!(!blocks_remaining_checks(UNVERIFIED));
     }
     #[test]
@@ -542,7 +574,7 @@ mod tests {
             version: "0.0.0".into(),
             channel: Channel::Preview,
         };
-        let client = Client::new(None);
+        let client = Client::new();
         assert!(client.check(&t).is_err());
         let o = Offer {
             target: t,
@@ -550,6 +582,7 @@ mod tests {
             size: 0,
             version: "1".into(),
             migration: false,
+            fresh: false,
             name: "".into(),
             sha256: String::new(),
         };
@@ -562,10 +595,34 @@ mod tests {
     #[test]
     #[ignore = "uses the GitHub API without credentials"]
     fn probe_release_endpoint() {
-        let client = Client::new(None);
-        match client.check(&path(Channel::Rebuilt)) {
-            Err(OFFLINE) => panic!("GitHub unreachable"),
-            result => println!("GitHub response: {result:?}"),
+        let client = Client::new();
+        let target = Target {
+            id: "native.hub".into(),
+            channel: Channel::Preview,
+            version: "0.0.0".into(),
+        };
+        let offer = client.check(&target).expect("anonymous public feed").expect("preview");
+        let temp = tempfile::tempdir().unwrap();
+        let ready = client.download(&offer, temp.path(), &AtomicBool::new(false), |_| {})
+            .expect("public installer with matching SHA-256");
+        assert!(ready.dir.path().join(&offer.name).is_file());
+    }
+
+    #[test]
+    fn lightweight_clients_do_not_switch_to_rebuilt() {
+        let light = path(Channel::Preview);
+        let rebuilt = path(Channel::Rebuilt);
+        let mut old = release(&light, "0.3.5", b"path");
+        let mut new = release(&light, "0.3.6", b"path");
+        new["tag_name"] = json!("light-v0.3.6");
+        for name in ["peek", "find", "disk"] {
+            let app = Target { id: format!("native.{name}"), version: "0.0.1".into(), channel: Channel::Preview };
+            old["assets"].as_array_mut().unwrap().push(release(&app, "0.1.0", b"old")["assets"][0].clone());
+            new["assets"].as_array_mut().unwrap().push(release(&app, "0.1.1", b"new")["assets"][0].clone());
+            assert_eq!(pick(&app, vec![old.clone(), new.clone()]).unwrap().unwrap().version, "0.1.1");
         }
+        let rows = vec![release(&rebuilt, "0.3.69", b"other"), old, new];
+        assert_eq!(pick(&light, rows.clone()).unwrap().unwrap().version, "0.3.6");
+        assert_eq!(pick(&rebuilt, rows).unwrap().unwrap().version, "0.3.69");
     }
 }

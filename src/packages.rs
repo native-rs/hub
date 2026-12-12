@@ -20,6 +20,22 @@ fn index() -> BTreeMap<String, Package> {
     serde_json::from_str(include_str!("../packages.json")).expect("invalid built-in package index")
 }
 
+pub fn ids() -> Vec<String> {
+    index().into_keys().collect()
+}
+
+// Prefer the bundled installer when it is already as new as the public release.
+#[cfg(windows)]
+pub fn prefer_local(catalog: &native_contracts::runtime::Catalog, id: &str, offered: &str) -> bool {
+    let Some(package) = index().remove(id) else { return false };
+    let app = catalog.find(id);
+    let version = app.as_ref().and_then(crate::versions::version);
+    !newer(offered, &package.version)
+        && eligible(id, &package, app.as_ref(), version.as_deref())
+        && root().ok().and_then(|d| d.join(&package.file).metadata().ok())
+            .is_some_and(|f| f.is_file() && f.len() == package.size)
+}
+
 fn root() -> io::Result<PathBuf> {
     Ok(std::env::current_exe()?
         .parent()

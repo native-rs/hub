@@ -24,10 +24,10 @@
     "sha256": "0a843ed17d41797c6177e449371ba99a460e560ce60e55f8698ee74b651ede9e"
   },
   "native.clip": {
-    "version": "0.9.0",
-    "file": "Clip-Preview-Setup-0.9.0-x64.exe",
-    "size": 31048398,
-    "sha256": "0e17b4e4f32586889966184384ec19163ca3b64cee514cab87f7520c60605379"
+    "version": "0.9.1",
+    "file": "Clip-Preview-Setup-0.9.1-x64.exe",
+    "size": 4459805,
+    "sha256": "f96b6234e697a92261405829180adb84e673994d6ae36249868f7903af797eff"
   },
   "native.pack": {
     "version": "0.3.0",

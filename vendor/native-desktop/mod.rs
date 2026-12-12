@@ -274,6 +274,9 @@ impl Render for Desktop {
                     && this.page != "no-search"
                     && this.page != "settings"
                     && this.page != "core"
+                    && this.page != "updates"
+                    && this.local["detail"].is_null()
+                    && this.local["confirm"].is_null()
                 {
                     this.query.update(cx, |q, cx| {
                         q.focus(w, cx);
