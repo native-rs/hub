@@ -43,7 +43,13 @@ fn installed_version(exe: &Path, id: &str) -> Option<String> {
         r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}{suffix}"
     )));
     let dir = read(&key, "InstallLocation")?;
-    if Path::new(&dir) != parent {
+    let location = Path::new(&dir);
+    let matches = if id == "native.Path.Rebuilt.Preview" {
+        location.join("current") == parent
+    } else {
+        location == parent
+    };
+    if !matches {
         return None;
     }
     let version = read(&key, "DisplayVersion")?;
@@ -88,13 +94,14 @@ pub fn version(app: &Installation) -> Option<String> {
     let ids: &[&str] = match app.id.as_str() {
         "native.path" => &[
             "native.Path",
+            "native.Path.Rebuilt.Preview",
             "native.Path.Preview.Setup",
             "native.Path.Preview.Local",
         ],
         "native.flow" => &["native.Flow", "native.Flow.Preview"],
         "native.pack" => &["native.Pack"],
         "native.run" => &["native.Run"],
-        "native.hub" => &["native.Hub"],
+        "native.hub" => &["native.Hub", "native.Hub.Preview"],
         "native.clip" => &["Buffer.Clipboard"],
         "native.srez" => return file_version(&app.executable),
         _ => return None,
@@ -102,6 +109,48 @@ pub fn version(app: &Installation) -> Option<String> {
     ids.iter()
         .find_map(|id| installed_version(&app.executable, id))
 }
+pub fn target(
+    catalog: &native_contracts::runtime::Catalog,
+    id: &str,
+) -> Option<crate::releases::Target> {
+    use crate::releases::{Channel::*, Target};
+    let (version, channel) = if id == "native.hub" {
+        let exe = std::env::current_exe().ok()?;
+        let channel = if installed_version(&exe, "native.Hub.Preview").is_some() {
+            Preview
+        } else if installed_version(&exe, "native.Hub").is_some() {
+            Stable
+        } else {
+            return None;
+        };
+        (env!("CARGO_PKG_VERSION").to_string(), channel)
+    } else {
+        let app = catalog.find(id)?;
+        let version = version(&app)?;
+        let channel = match id {
+            "native.path"
+                if installed_version(&app.executable, "native.Path.Rebuilt.Preview").is_some() =>
+            {
+                Rebuilt
+            }
+            "native.path" if installed_version(&app.executable, "native.Path").is_none() => Legacy,
+            "native.flow"
+                if installed_version(&app.executable, "native.Flow.Preview").is_some() =>
+            {
+                Preview
+            }
+            _ => Stable,
+        };
+        (version, channel)
+    };
+    crate::packages::number(&version)?;
+    Some(Target {
+        id: id.into(),
+        version,
+        channel,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

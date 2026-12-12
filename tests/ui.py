@@ -4,8 +4,8 @@ import os,json,shutil
 from playwright.sync_api import sync_playwright
 base=Path(__file__).resolve().parents[1]
 src=base/'ui'
-html=(src/'index.html').read_text().replace('__VERSION__','0.2.0')
-for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('SCRIPT','script.js')]:
+html=(src/'index.html').read_text().replace('__VERSION__','0.3.0')
+for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('ONLINE','online.js'),('SCRIPT','script.js')]:
     html=html.replace('__'+token+'__',(src/file).read_text())
 html=html.replace('<script>', '<script>window.calls=[];window.ipc={postMessage:s=>calls.push(JSON.parse(s))}</script><script>',1)
 pkgs=json.loads((base/'packages.json').read_text())
@@ -16,7 +16,7 @@ def state(keys):
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM") or shutil.which("chromium"),args=['--no-sandbox','--disable-gpu'])
     errors=[]
-    p=browser.new_page(viewport=dict(width=1104,height=765),color_scheme="light",device_scale_factor=float(os.getenv('SCALE','1')),reduced_motion="reduce")
+    p=browser.new_page(viewport=dict(width=1104,height=838),color_scheme="light",device_scale_factor=float(os.getenv('SCALE','1')),reduced_motion="reduce")
     p.set_default_timeout(2500)
     p.on('pageerror',lambda e: errors.append(str(e)))
     p.set_content(html)
@@ -97,12 +97,62 @@ with sync_playwright() as pw:
     assert p.locator('.summary .newer').is_visible()
     assert p.locator('.summary .newer').inner_text()=='0.2.0 → 0.2.1'
     shot("updates")
+    render(dict(full,online=dict(checking=True)))
+    assert p.locator('#items .primary').is_enabled()
+    render(full)
+    p.click('#check')
+    assert last()==dict(cmd='check_updates')
+    p.click('#account')
+    assert p.locator('dialog input').count()==0
+    p.keyboard.press("Escape")
+    data=state(['path','flow','pack','run','srez','clip'])
+    remote=dict(connected=True,checking=False,checked=1797072840,issues={},offers={
+        'native.path':dict(version="0.3.52",size=50000000,migration=True),
+        'native.hub':dict(version="0.3.1",size=35000000,migration=False)})
+    def update(**state):
+        render(dict(data,online=dict(remote,**state)))
+    update(checking=True)
+    assert p.locator('#check').is_disabled()
+    update()
+    assert p.locator('#badge').inner_text()=='2'
+    assert p.locator('#offers .release').count()==2
+    p.locator("#offers .primary").first.click()
+    assert last()==dict(cmd="download",id="native.path",version="0.3.52")
+    update(downloading="native.path",percent=53)
+    assert p.locator('#download-progress').evaluate('p=>p.value')==53
+    update(downloading="native.path",percent=68)
+    assert p.locator('#download-progress').evaluate('p=>p.value')==68
+    shot('online')
+    p.locator('#offers .simple').first.click()
+    assert last()==dict(cmd='cancel_download')
+    update(ready="native.path")
+    p.locator('#offers .primary').first.click()
+    assert "отдельно" in p.locator("dialog").inner_text()
+    p.locator('dialog .primary').click()
+    assert last()==dict(cmd="apply",id="native.path",version="0.3.52")
+    update(ready="native.hub")
+    p.locator('#offers .primary').last.click()
+    assert "Hub закроется" in p.locator("dialog").inner_text()
+    p.keyboard.press('Escape')
+    update(offers={},issues={"native.path":"Нет доступа к выпуску"})
+    assert "замечаниями" in p.locator("#sync-head").inner_text()
+    assert p.locator("#errors summary").count()==1
+    update()
+    p.click('#settings')
+    p.locator('dialog input').last.check()
+    assert last()==dict(cmd='auto_check',enabled=True)
+    p.keyboard.press('Escape')
+    render(full)
     p.click("#settings")
-    p.check('dialog input')
+    p.locator('dialog input').first.check()
     assert last()==dict(cmd='preferences',alphabetical=True,list=False)
     p.keyboard.press('Escape')
     for width in (1104,878,722,650,591,535,444,395,1440):
         p.set_viewport_size(dict(width=width,height=740))
+        p.click('[data-page="updates"]')
+        update(ready='native.path')
+        assert p.locator('main').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        render(full)
         for mode in ('grid','list','links'):
             p.click('[data-page="apps"]')
             if mode=='links':p.click('[data-page="links"]')

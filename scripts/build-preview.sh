@@ -2,7 +2,7 @@
 # Place the exact six installers listed in packages.json in dist/packages/ first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo test --locked verify_bundle -- --ignored
+cargo test --release --locked verify_bundle -- --ignored
 (cd assets && x86_64-w64-mingw32-windres mark.rc -o mark-res.o)
 target=x86_64-pc-windows-gnu
 out=target/$target/release
@@ -13,4 +13,4 @@ manifest,=[p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["na
 print(pathlib.Path(manifest).parent/"x64"/"WebView2Loader.dll")')
 cp "$loader" "$out/WebView2Loader.dll"
 makensis -V2 setup-preview.nsi
-(cd dist && sha256sum Hub-Preview-Setup-0.2.0-x64.exe > SHA256.txt)
+(cd dist && sha256sum Hub-Preview-Setup-0.3.0-x64.exe > SHA256.txt)

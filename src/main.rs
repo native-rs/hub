@@ -6,8 +6,14 @@ use native_contracts::{
 use serde::Deserialize;
 use std::io;
 
+#[cfg(windows)]
+mod account;
+#[cfg(windows)]
+mod online;
 #[cfg(any(windows, test))]
 mod packages;
+#[cfg(any(windows, test))]
+mod releases;
 
 const ID: &str = "native.hub";
 #[derive(Deserialize)]
@@ -18,6 +24,28 @@ enum Command {
     Preferences {
         list: bool,
         alphabetical: bool,
+    },
+    #[cfg(windows)]
+    CheckUpdates,
+    #[cfg(windows)]
+    AutoCheck {
+        enabled: bool,
+    },
+    #[cfg(windows)]
+    Connect,
+    #[cfg(windows)]
+    Disconnect,
+    #[cfg(windows)]
+    Download {
+        id: String,
+        version: String,
+    },
+    #[cfg(windows)]
+    CancelDownload,
+    #[cfg(windows)]
+    Apply {
+        id: String,
+        version: String,
     },
     #[cfg(windows)]
     Install {
@@ -64,7 +92,15 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
             return Ok("Открыты параметры Windows");
         }
         #[cfg(windows)]
-        Command::Install { .. } | Command::Preferences { .. } => {
+        Command::CheckUpdates
+        | Command::AutoCheck { .. }
+        | Command::Connect
+        | Command::Disconnect
+        | Command::Download { .. }
+        | Command::CancelDownload
+        | Command::Apply { .. }
+        | Command::Install { .. }
+        | Command::Preferences { .. } => {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         Command::Refresh => return Ok(""),

@@ -27,6 +27,8 @@ use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows};
 struct Preferences {
     list: bool,
     alphabetical: bool,
+    #[serde(default)]
+    automatic: bool,
 }
 
 struct Host(NonZeroIsize);
@@ -195,6 +197,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("__TOKENS__", include_str!("../ui/native-ui.v2.css"))
         .replace("__STYLE__", include_str!("../ui/style.css"))
         .replace("__ICONS__", include_str!("../ui/icons.js"))
+        .replace("__ONLINE__", include_str!("../ui/online.js"))
         .replace("__SCRIPT__", include_str!("../ui/script.js"))
         .replace("__VERSION__", env!("CARGO_PKG_VERSION"));
     let view = WebViewBuilder::new_with_web_context(&mut ctx)
@@ -227,10 +230,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|v| v.len() < 512)
             .and_then(|v| serde_json::from_slice::<Preferences>(&v).ok())
             .unwrap_or_default();
+        let mut online = online::Online::new(prefs_path.with_file_name("updates"));
         let mut last_scan = std::time::Instant::now();
         let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
         loop {
-            let delay = if active.is_some() {
+            let delay = if online.busy() {
+                Duration::from_millis(120)
+            } else if active.is_some() {
                 Duration::from_millis(450)
             } else {
                 Duration::from_secs(2)
@@ -239,20 +245,78 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut refresh = match events.recv_timeout(delay) {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => false,
-                Ok(Command::Preferences { list, alphabetical }) => {
-                    preferences = Preferences { list, alphabetical };
+                Ok(cmd @ (Command::Preferences { .. } | Command::AutoCheck { .. })) => {
+                    match cmd {
+                        Command::Preferences { list, alphabetical } => {
+                            preferences.list = list;
+                            preferences.alphabetical = alphabetical
+                        }
+                        Command::AutoCheck { enabled } => preferences.automatic = enabled,
+                        _ => unreachable!(),
+                    }
                     if std::fs::create_dir_all(prefs_path.parent().unwrap())
                         .and_then(|_| {
                             std::fs::write(&prefs_path, serde_json::to_vec(&preferences)?)
                         })
                         .is_err()
                     {
-                        status = "Не удалось сохранить вид каталога";
+                        status = "Не удалось сохранить настройки";
+                    }
+                    true
+                }
+                Ok(cmd @ (Command::Connect | Command::Disconnect)) => {
+                    if online.pending() {
+                        status = "Сначала заверши текущее действие"
+                    } else {
+                        status = if matches!(cmd, Command::Connect) {
+                            account::connect(target as HWND)
+                        } else if account::forget() {
+                            "Доступ GitHub удалён из Windows"
+                        } else {
+                            "Не удалось отключить GitHub"
+                        };
+                        online.credentials_changed();
+                    }
+                    true
+                }
+                Ok(Command::CheckUpdates) => {
+                    if active.is_none() {
+                        status = online.check(&catalog)
+                    } else {
+                        status = "Сначала заверши установку"
+                    }
+                    true
+                }
+                Ok(Command::Download { id, version }) => {
+                    if active.is_none() {
+                        status = online.download(&catalog, &id, &version)
+                    } else {
+                        status = "Сначала заверши установку"
+                    }
+                    true
+                }
+                Ok(Command::CancelDownload) => {
+                    online.cancel();
+                    true
+                }
+                Ok(Command::Apply { id, version }) => {
+                    if active.is_none() {
+                        match online.launch(&catalog, &id, &version) {
+                            Ok(child) => {
+                                if id == ID {
+                                    unsafe {
+                                        PostMessageW(target as HWND, WM_CLOSE, 0, 0);
+                                    }
+                                }
+                                active = Some((id, child));
+                            }
+                            Err(msg) => status = msg,
+                        }
                     }
                     true
                 }
                 Ok(Command::Install { id }) => {
-                    if active.is_some() {
+                    if active.is_some() || online.transferring() {
                         status = "Заверши текущую установку";
                     } else {
                         match packages::start(&catalog, &id) {
@@ -297,9 +361,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             "Установка отменена или прервана"
                         };
                         active = None;
+                        online.finished();
                         refresh = true;
                     }
                 }
+            }
+            if online.poll(&catalog) {
+                refresh = true
+            }
+            if preferences.automatic && active.is_none() && online.due() {
+                online.check(&catalog);
+                refresh = true;
             }
             let changed = subscription.poll(&catalog);
             let current = flow_label(&catalog);
@@ -319,6 +391,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 continue;
             }
+            if changed.is_some()
+                || last_scan.elapsed() >= Duration::from_secs(20)
+                || !status.is_empty()
+            {
+                online.invalidate(&catalog);
+            }
             last_scan = std::time::Instant::now();
             let apps = changed.unwrap_or_else(|| catalog.list());
             let versions: std::collections::BTreeMap<_, _> = apps
@@ -327,7 +405,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .collect();
             let packages = packages::inventory(&apps, &versions);
             previous = current;
-            let payload = serde_json::json!({"preferences":preferences,"apps":apps,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
+            let payload = serde_json::json!({"online":online.state(),"preferences":preferences,"apps":apps,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }

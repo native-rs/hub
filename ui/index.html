@@ -33,6 +33,15 @@ __STYLE__</style>
     </div>
   </div>
   <p id="subtitle" hidden></p>
+  <div id="online" hidden>
+    <div class="sync">
+      <div class="sync-label"><strong id="sync-head"></strong><span id="sync-info"></span></div>
+      <button class="simple" id="account">Доступ</button>
+      <button class="primary" id="check">Проверить</button>
+    </div>
+    <div id="errors"></div>
+    <div id="offers"></div>
+  </div>
   <div id="items" aria-busy="true"></div>
 </main>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
@@ -40,5 +49,6 @@ __STYLE__</style>
 <div id="status" role="status" aria-live="polite"></div>
 <script>const HUB_VERSION="__VERSION__";</script>
 <script>__ICONS__</script>
+<script>__ONLINE__</script>
 <script>__SCRIPT__</script>
 </body></html>

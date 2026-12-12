@@ -52,8 +52,13 @@ function switchLink(p){
   b.setAttribute("aria-checked",String(p.app.enabled));
   return b;
 }
+function transferBusy(){return !!(payload.online?.downloading||payload.online?.ready)}
+function remoteBusy(){
+  const o=payload.online;
+  return !!(o?.checking||o?.downloading||o?.ready);
+}
 function begin(p){
-  if(payload.installing||pending||!p.pkg?.usable)return;
+  if(payload.installing||pending||transferBusy()||!p.pkg?.usable)return;
   pending=p.id;
   if(dialog.open)dialog.close();
   send("install",{id:p.id});draw();
@@ -71,7 +76,7 @@ function actions(p){
   }
   if(p.busy||p.pkg?.usable){
     const cta=button(p.busy?"Установка…":p.update?"Обновить":"Установить",()=>begin(p),"primary",p.busy?"refresh":"install");
-    cta.disabled=!!(payload.installing||pending);
+    cta.disabled=!!(payload.installing||pending||transferBusy());
     if(p.busy)cta.classList.add("busy");
     box.append(cta);
   }else if(!p.app&&!p.later){
@@ -173,7 +178,7 @@ function settings(){
   const checkbox=el("input");checkbox.type="checkbox";checkbox.checked=sort;
   checkbox.onchange=()=>{sort=checkbox.checked;save();draw()};
   sortRow.append(checkbox);
-  dialog.append(sortRow,el("p","muted","Тема следует настройкам Windows. Удалить приложения можно в системном списке."),
+  dialog.append(sortRow,accountSettings(),el("p","muted","Тема следует настройкам Windows. Удалить приложения можно в системном списке."),
     button("Установленные приложения Windows",()=>send("installed_apps"),"simple","arrow"),
     el("p","muted","native. Hub  "+HUB_VERSION+"  ·  Windows x64"));
   dialog.showModal();
@@ -193,17 +198,19 @@ function draw(){
   const focusIndex=focusId?[...focused.closest("article").querySelectorAll("button")].indexOf(focused):-1;
   if(menu.matches(":popover-open"))menu.hidePopover();
   const all=catalog();
-  const count=all.filter(p=>p.update).length;
+  const ids=new Set(Object.keys(payload.online?.offers||{}));
+  const count=ids.size+all.filter(p=>p.update&&!ids.has(p.id)).length;
   $("badge").hidden=!count;$("badge").textContent=count;
   document.querySelectorAll("[data-page]").forEach(b=>b.setAttribute("aria-current",b.dataset.page===page?"page":"false"));
   document.querySelectorAll("[data-group]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.group===group));
   document.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===view));
   $("filters").hidden=page!=="apps";$("views").hidden=page==="links";
   $("page-title").hidden=page==="apps";$("page-title").textContent=pages[page];
-  $("subtitle").hidden=page==="apps";
-  $("subtitle").textContent=page==="links"?"Отключённое приложение можно запускать отдельно. Другие компоненты native. перестанут его вызывать.":"Hub сверяет установленные версии с пакетами в этом комплекте. Интернет не требуется.";
+  $("subtitle").hidden=page!=="links";
+  $("subtitle").textContent=page==="links"?"Отключённое приложение можно запускать отдельно. Другие компоненты native. перестанут его вызывать.":"";
   items.className=page==="links"?"list links":view;
   items.replaceChildren();
+  showUpdates();
   const q=query.value.trim().toLocaleLowerCase("ru");
   const visible=all.filter(p=>(page!=="apps"||group==="all"||p.group===group)&&
     [p.name,p.help,p.key,p.tags].join(" ").toLocaleLowerCase("ru").includes(q));
@@ -214,13 +221,13 @@ function draw(){
     section("Без пакета",visible.filter(p=>!p.app&&!p.later&&!p.pkg?.available));
     section("В планах",visible.filter(p=>p.later),"plans");
   }else if(page==="updates"){
-    section("Доступны обновления",visible.filter(p=>p.update));
-    section("Версия из комплекта",visible.filter(p=>p.app&&p.version&&p.version===p.pkg?.version&&p.pkg?.available));
-    section("Без подходящего обновления",visible.filter(p=>p.app&&!p.update&&(!p.version||p.version!==p.pkg?.version||!p.pkg?.available)));
+    section("Обновления из комплекта",visible.filter(p=>p.update&&!ids.has(p.id)));
+    section("Версия из комплекта",visible.filter(p=>!ids.has(p.id)&&p.app&&p.version&&p.version===p.pkg?.version&&p.pkg?.available));
+    section("Без подходящего обновления",visible.filter(p=>!ids.has(p.id)&&p.app&&!p.update&&(!p.version||p.version!==p.pkg?.version||!p.pkg?.available)));
   }else{
     section("Приложения на этом ПК",visible.filter(p=>p.app));
   }
-  if(!items.children.length){
+  if(!items.children.length&&!(page==="updates"&&$("offers").childElementCount)){
     const empty=el("div","empty");
     empty.append(el("h2","",q?"Ничего не найдено":"Нет установленных приложений"),
       button(q?"Сбросить поиск":"Все приложения",()=>navigate("apps"),"launch"));
@@ -243,11 +250,13 @@ window.render=data=>{
     initialized=true;items.setAttribute("aria-busy","false");
   }
   pending="";
-  const changed=JSON.stringify({...payload,status:null,flow:null,preferences:null})!==JSON.stringify({...data,status:null,flow:null,preferences:null});
+  const snapshot=d=>JSON.stringify({...d,online:{...d.online,percent:0},status:null,flow:null,preferences:null});
+  const changed=snapshot(payload)!==snapshot(data);
   payload=data;window.updateFlow(data.flow);notify(data.status);
+  if(!changed)updateProgress();
   if(changed){
     draw();
-    if(dialog.open&&modalTarget!=="settings")details(catalog().find(p=>p.id===modalTarget));
+    if(dialog.open&&products.some(p=>p.id===modalTarget))details(catalog().find(p=>p.id===modalTarget));
   }
 };
 for(const i of document.querySelectorAll("[data-icon]"))i.replaceWith(icon(i.dataset.icon));
@@ -255,7 +264,11 @@ for(const b of document.querySelectorAll("[data-page]"))b.onclick=()=>navigate(b
 for(const b of document.querySelectorAll("[data-group]"))b.onclick=()=>{group=b.dataset.group;$("main").scrollTop=0;draw()};
 for(const b of document.querySelectorAll("[data-view]"))b.onclick=()=>{view=b.dataset.view;save();draw()};
 $("settings").onclick=settings;
-function refresh(){send("refresh");notify("Проверяем компоненты…")}
+function refresh(){
+  if(page==="updates"){
+    if(!remoteBusy()&&!payload.installing)send("check_updates");
+  }else{send("refresh");notify("Проверяем компоненты…")}
+}
 $("refresh").onclick=refresh;
 query.oninput=()=>{$("main").scrollTop=0;draw()};
 query.onkeydown=e=>{

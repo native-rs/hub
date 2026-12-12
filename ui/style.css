@@ -167,3 +167,20 @@ input[type=checkbox]{accent-color:var(--ink);width:16px;height:16px}
 .list.links .label{grid-template-columns:95px minmax(0,1fr)}
 @media(max-width:940px){.list.links .label{display:flex}}
 @media(max-width:680px){.grid .actions button{padding-inline:7px;min-width:0}}
+
+.sync,.release{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:13px;margin-top:14px;padding:17px 19px}
+.sync-label{flex:1;display:grid;gap:4px;min-width:0}
+.sync-label strong{font-size:15px;letter-spacing:-.25px;font-weight:600}
+.sync-label span,.progress-number{font-size:12px;color:var(--quiet);font-variant-numeric:tabular-nums}
+.release .art,.release>.icon{width:42px;height:42px}
+.release>.icon{padding:5px}
+.release progress{margin-top:5px;width:min(100%,360px);height:5px;accent-color:var(--ink)}
+#errors details,.failure{margin-top:12px;color:var(--native-warning)}
+#errors summary{cursor:pointer}
+#errors p{margin-block:6px}
+#offers:empty,#errors:empty{display:none}
+@media(max-width:720px){
+  .sync,.release{flex-wrap:wrap;padding:13px;gap:9px}
+  .sync-label{min-width:calc(100% - 60px)}
+  .release .actions{width:100%;justify-content:end}
+}

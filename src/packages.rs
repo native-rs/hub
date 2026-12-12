@@ -27,7 +27,14 @@ fn root() -> io::Result<PathBuf> {
         .join("packages"))
 }
 
-fn number(s: &str) -> Option<[u32; 3]> {
+pub fn number(s: &str) -> Option<[u32; 3]> {
+    if s.split('.').any(|p| {
+        p.is_empty()
+            || (p.len() > 1 && p.starts_with('0'))
+            || !p.bytes().all(|b| b.is_ascii_digit())
+    }) {
+        return None;
+    }
     let mut parts = s.split('.');
     let triplet = [
         parts.next()?.parse().ok()?,
@@ -41,7 +48,9 @@ fn newer(candidate: &str, current: &str) -> bool {
 }
 
 fn verified(dir: &Path, p: &Package) -> io::Result<File> {
-    let path = dir.join(&p.file);
+    check_file(&dir.join(&p.file), p.size, &p.sha256)
+}
+pub fn check_file(path: &Path, size: u64, sha256: &str) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -51,12 +60,12 @@ fn verified(dir: &Path, p: &Package) -> io::Result<File> {
         options.share_mode(1);
     }
     let mut input = options.open(path)?;
-    if !input.metadata()?.is_file() || input.metadata()?.len() != p.size {
+    if !input.metadata()?.is_file() || input.metadata()?.len() != size {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut hash = Sha256::new();
     io::copy(&mut input, &mut hash)?;
-    if format!("{:x}", hash.finalize()) != p.sha256 {
+    if format!("{:x}", hash.finalize()) != sha256 {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(input)
