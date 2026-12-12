@@ -27,7 +27,14 @@ fn root() -> io::Result<PathBuf> {
         .join("packages"))
 }
 
-fn number(s: &str) -> Option<[u32; 3]> {
+pub fn number(s: &str) -> Option<[u32; 3]> {
+    if s.split('.').any(|p| {
+        p.is_empty()
+            || (p.len() > 1 && p.starts_with('0'))
+            || !p.bytes().all(|b| b.is_ascii_digit())
+    }) {
+        return None;
+    }
     let mut parts = s.split('.');
     let triplet = [
         parts.next()?.parse().ok()?,
@@ -41,7 +48,9 @@ fn newer(candidate: &str, current: &str) -> bool {
 }
 
 fn verified(dir: &Path, p: &Package) -> io::Result<File> {
-    let path = dir.join(&p.file);
+    check_file(&dir.join(&p.file), p.size, &p.sha256)
+}
+pub fn check_file(path: &Path, size: u64, sha256: &str) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -51,12 +60,12 @@ fn verified(dir: &Path, p: &Package) -> io::Result<File> {
         options.share_mode(1);
     }
     let mut input = options.open(path)?;
-    if !input.metadata()?.is_file() || input.metadata()?.len() != p.size {
+    if !input.metadata()?.is_file() || input.metadata()?.len() != size {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut hash = Sha256::new();
     io::copy(&mut input, &mut hash)?;
-    if format!("{:x}", hash.finalize()) != p.sha256 {
+    if format!("{:x}", hash.finalize()) != sha256 {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(input)
@@ -70,17 +79,26 @@ fn eligible(
 ) -> bool {
     let Some(app) = installed else { return true };
     // Never offer a Preview setup over an unrelated or stable installation.
-    let matched = match id {
-        "native.path" => app
-            .executable
-            .parent()
-            .is_some_and(|d| d.ends_with("native Path Preview Local")),
-        "native.flow" => app
-            .executable
-            .parent()
-            .is_some_and(|d| d.ends_with("Flow Preview")),
-        _ => true,
+    let folder = match id {
+        "native.path" => "native Path Preview Local",
+        "native.run" => "native/Run Preview",
+        "native.pack" => "native/Pack Preview",
+        "native.srez" => "native/Srez Preview",
+        "native.clip" => "native/Clip Preview",
+        "native.flow" => "native/Flow Preview",
+        _ if native_contracts::runtime::component(id).is_none() => {
+            let Some(key) = id.strip_prefix("native.") else {
+                return false;
+            };
+            return app.id == id
+                && app
+                    .executable
+                    .ends_with(format!("native/apps/{key}/{key}.exe"))
+                && version.is_some_and(|v| newer(&p.version, v));
+        }
+        _ => return false,
     };
+    let matched = app.id == id && app.executable.parent().is_some_and(|d| d.ends_with(folder));
     matched && version.is_some_and(|v| newer(&p.version, v))
 }
 
@@ -111,7 +129,17 @@ pub fn start(
 ) -> io::Result<std::process::Child> {
     let p = index().remove(id).ok_or(io::ErrorKind::InvalidInput)?;
     let installed = catalog.find(id);
-    let version = installed.as_ref().and_then(crate::versions::version);
+    let version = installed
+        .as_ref()
+        .and_then(crate::versions::version)
+        .or_else(|| {
+            catalog
+                .snapshot()
+                .manifests
+                .into_iter()
+                .find(|m| m.id.as_str() == id)
+                .map(|m| m.version)
+        });
     if !eligible(id, &p, installed.as_ref(), version.as_deref()) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -128,9 +156,9 @@ mod tests {
     #[test]
     fn known_packages_only() {
         let all = index();
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 9);
         for (id, p) in all {
-            assert!(native_contracts::runtime::component(&id).is_some());
+            assert!(native_contracts::AppId::parse(&id).is_ok());
             assert_ne!(id, "native.hub");
             assert_eq!(Path::new(&p.file).file_name().unwrap(), p.file.as_str());
             assert!(p.file.ends_with(".exe") && p.file.contains(&p.version));
@@ -165,7 +193,45 @@ mod tests {
         app.executable = PathBuf::from("Programs/native/Flow Preview/Flow.exe");
         assert!(eligible(id, p, Some(&app), Some("0.2.0")));
         assert!(!eligible(id, p, Some(&app), None));
-        assert!(!eligible(id, p, Some(&app), Some("0.2.1")));
+        assert!(!eligible(id, p, Some(&app), Some(&p.version)));
+    }
+    #[test]
+    fn preview_only_upgrades_the_same_component_and_channel() {
+        for (id, p) in index() {
+            let Some(client) = native_contracts::runtime::component(&id) else {
+                let key = &id[7..];
+                let app = native_contracts::runtime::Installation {
+                    id: id.clone(),
+                    name: key.into(),
+                    executable: PathBuf::from(format!("Programs/native/apps/{key}/{key}.exe")),
+                    enabled: true,
+                    actions: vec![],
+                };
+                assert!(eligible(&id, &p, Some(&app), Some("0.0.1")));
+                assert!(!eligible(&id, &p, Some(&app), Some(&p.version)));
+                continue;
+            };
+            let mut app = native_contracts::runtime::Installation {
+                id: id.clone(),
+                name: client.name.into(),
+                enabled: true,
+                actions: vec![],
+                executable: PathBuf::from("Programs/native")
+                    .join(client.name)
+                    .join(client.exe),
+            };
+            assert!(!eligible(&id, &p, Some(&app), Some("0.0.1")));
+            let dir = if id == "native.path" {
+                "native Path Preview Local".into()
+            } else {
+                format!("native/{} Preview", p.file.split('-').next().unwrap())
+            };
+            app.executable = PathBuf::from("Programs").join(dir).join(client.exe);
+            assert!(eligible(&id, &p, Some(&app), Some("0.0.1")), "{id}");
+            assert!(!eligible(&id, &p, Some(&app), Some(&p.version)));
+            assert!(!eligible(&id, &p, Some(&app), Some("99.0.0")));
+            assert!(!eligible(&id, &p, Some(&app), None));
+        }
     }
     #[test]
     fn altered_installers_are_rejected() {
