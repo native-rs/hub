@@ -1,0 +1,155 @@
+[
+  {
+    "id": "native.path",
+    "name": "Path",
+    "group": "files",
+    "help": "Файловый менеджер",
+    "about": "Переходи между папками во вкладках, просматривай файлы и передавай их через Flow.",
+    "tags": "проводник папки zip",
+    "planned": false
+  },
+  {
+    "id": "native.flow",
+    "name": "Flow",
+    "group": "files",
+    "help": "Копирование и перенос",
+    "about": "Переноси файлы с проверкой копии. Приостанавливай передачу и возвращайся к ней из очереди.",
+    "tags": "передача очередь файлы",
+    "planned": false
+  },
+  {
+    "id": "native.pack",
+    "name": "Pack",
+    "group": "files",
+    "help": "Работа с архивами",
+    "about": "Создавай ZIP, 7z, TAR и TAR.GZ. Распаковывай также RAR. Проверяй содержимое до извлечения.",
+    "tags": "zip 7z rar tar tgz gzip архиватор распаковка",
+    "planned": false
+  },
+  {
+    "id": "native.srez",
+    "name": "Срез",
+    "group": "tools",
+    "help": "Снимки и запись экрана",
+    "about": "Снимай участки экрана, добавляй пометки и записывай видео. Открывай историю Clip из настроек.",
+    "tags": "скриншот srez видео",
+    "planned": false
+  },
+  {
+    "id": "native.clip",
+    "name": "Clip",
+    "group": "tools",
+    "help": "История буфера обмена",
+    "about": "Ищи по истории, закрепляй записи и запускай Срез из панели Clip. Запись можно приостановить.",
+    "tags": "буфер clipboard вставка",
+    "planned": false
+  },
+  {
+    "id": "native.run",
+    "name": "Run",
+    "group": "system",
+    "help": "Быстрый запуск команд",
+    "about": "Находи приложения native. и запускай частые действия с клавиатуры.",
+    "tags": "поиск команды",
+    "planned": false
+  },
+  {
+    "id": "native.shift",
+    "name": "Shift",
+    "group": "system",
+    "help": "Управление окнами",
+    "about": "Планируется размещение окон по зонам рабочего стола.",
+    "tags": "раскладка",
+    "planned": true
+  },
+  {
+    "id": "native.ctrl",
+    "name": "Ctrl",
+    "group": "system",
+    "help": "Быстрые настройки",
+    "about": "Планируется панель частых настроек поверх рабочего стола.",
+    "tags": "переключатели",
+    "planned": true
+  },
+  {
+    "id": "native.peek",
+    "name": "Peek",
+    "group": "files",
+    "help": "Предпросмотр файлов",
+    "about": "Просматривай изображения и текст без запуска редактора.",
+    "tags": "просмотр фото текст",
+    "planned": false
+  },
+  {
+    "id": "native.find",
+    "name": "Find",
+    "group": "files",
+    "help": "Поиск файлов",
+    "about": "Ищи файлы и папки по имени внутри выбранного каталога.",
+    "tags": "найти поиск имя",
+    "planned": false
+  },
+  {
+    "id": "native.disk",
+    "name": "Disk",
+    "group": "files",
+    "help": "Анализ дисков",
+    "about": "Проверь, какие папки и файлы занимают больше всего места.",
+    "tags": "размер объём место",
+    "planned": false
+  },
+  {
+    "id": "native.term",
+    "name": "Term",
+    "group": "system",
+    "help": "Терминал",
+    "about": "Командная строка для работы в текущей папке.",
+    "tags": "консоль команды",
+    "planned": true
+  },
+  {
+    "id": "native.task",
+    "name": "Task",
+    "group": "system",
+    "help": "Процессы",
+    "about": "Просмотр процессов и нагрузки на систему.",
+    "tags": "диспетчер память процессор",
+    "planned": true
+  },
+  {
+    "id": "native.dock",
+    "name": "Dock",
+    "group": "system",
+    "help": "Панель задач",
+    "about": "Быстрый доступ к закреплённым приложениям и окнам.",
+    "tags": "панель окна",
+    "planned": true
+  },
+  {
+    "id": "native.note",
+    "name": "Note",
+    "group": "tools",
+    "help": "Заметки",
+    "about": "Записывай мысли и сохраняй фрагменты текста.",
+    "tags": "текст записи",
+    "planned": true
+  },
+  {
+    "id": "native.audio",
+    "name": "Audio",
+    "group": "system",
+    "help": "Микшер звука",
+    "about": "Раздельная громкость для приложений и устройств вывода.",
+    "tags": "громкость звук",
+    "planned": true
+  },
+  {
+    "id": "native.clean",
+    "name": "Clean",
+    "group": "system",
+    "help": "Очистка",
+    "about": "Проверка временных файлов перед удалением.",
+    "tags": "очистка кэш",
+    "planned": true
+  }
+]
