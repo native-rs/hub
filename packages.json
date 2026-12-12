@@ -1,38 +1,38 @@
 {
   "native.path": {
-    "version": "0.3.1",
-    "file": "Path-Preview-Setup-0.3.1-x64.exe",
-    "size": 10187977,
-    "sha256": "3788bc92616ef4e13ee91e37bc3144a05b6fd391e2420d8a406e4d87c7aadf63"
+    "version": "0.3.2",
+    "file": "Path-Preview-Setup-0.3.2-x64.exe",
+    "size": 10203606,
+    "sha256": "9d9efbaa6bc7cde405c4f7c11c57842d4e751223549b82c34fb876220bc00cee"
   },
   "native.flow": {
-    "version": "0.2.2",
-    "file": "Flow-Preview-Setup-0.2.2-x64.exe",
-    "size": 1346002,
-    "sha256": "ca53ef7c5832658c154107a511a4b9d2d9b67f6fd1f9675ffcd915458b93faf6"
+    "version": "0.2.3",
+    "file": "Flow-Preview-Setup-0.2.3-x64.exe",
+    "size": 1208488,
+    "sha256": "e87aa8822f54eac6ff7f298897295e2f9222433f447c5ea2c7be858d38612db9"
   },
   "native.run": {
     "version": "0.1.0",
-    "file": "Run-Setup-0.1.0-x64.exe",
-    "size": 2443273,
-    "sha256": "cc3c6ddcafb102ca8537661888f9173154fcbca4bc5705faea46c859cf585228"
+    "file": "Run-Preview-Setup-0.1.0-x64.exe",
+    "size": 1096946,
+    "sha256": "3be52f040c8e339912841f33e32296c872ad815ca424a07f076e5a31864aa721"
   },
   "native.srez": {
     "version": "0.1.14",
-    "file": "SrezSetup-0.1.14-x64.exe",
-    "size": 17619456,
-    "sha256": "d4ce44dea161af1f33186aff7c1e8a421e7ab6228b34c386a01bf5a5e148e8b1"
+    "file": "Srez-Preview-Setup-0.1.14-x64.exe",
+    "size": 15695328,
+    "sha256": "ee58c61f6e4f6d07b63b6cb9b7a6206f2b75307e9379449d85fd178e123e68e3"
   },
   "native.clip": {
     "version": "0.7.0",
-    "file": "Clip-Setup-0.7.0.exe",
-    "size": 2975086,
-    "sha256": "2f349c12196c3376136c0939c647241bba99b8f1c17e2d8eb4c81a8ea9eab282"
+    "file": "Clip-Preview-Setup-0.7.0-x64.exe",
+    "size": 2738345,
+    "sha256": "852dc195408cc4dbb76a1efc7f659f765b3ba0b1509e849d59ec88b54b6af3ff"
   },
   "native.pack": {
     "version": "0.1.2",
-    "file": "Pack-Setup-0.1.2-x64.exe",
-    "size": 6349032,
-    "sha256": "4dcfa0ffb48451c272b3949e9fb89719c0092be7dbd16ef6988f259110ad8bc7"
+    "file": "Pack-Preview-Setup-0.1.2-x64.exe",
+    "size": 9112282,
+    "sha256": "dc5f20c6a584b28bf4d983f10b00525915f760fe4b8ab0d12a803e59db09ed3e"
   }
 }

@@ -51,8 +51,7 @@ function onlineRow(id,offer,s){
   const ready=s.ready===id, loading=s.downloading===id;
   const size=(offer.size/1048576).toLocaleString("ru",{maximumFractionDigits:1})+" МБ";
   heading.append(el("span","",ready?"Проверено · SHA-256":loading?"Загрузка · "+size:offer.migration?"Отдельная установка Path Preview · "+size:"GitHub Releases · "+size));
-  if(id==="native.hub")row.append(icon("grid"));
-  else row.append(artwork(id.slice(7)));
+  row.append(artwork(id.slice(7)));
   row.append(heading);
   const controls=el("div","actions");
   if(loading){

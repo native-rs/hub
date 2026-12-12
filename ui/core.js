@@ -86,7 +86,7 @@ function drawCore(all){
   if(data.broken)box.append(el("p","failure","Нет доступа к профилю Core или файл повреждён. Исходные данные сохранены. Проверь файл settings.v1.json в папке native\\core."));
   const list=el("div","core-list");
   if(coreTab==="general"){
-    desc("Эти настройки действуют в приложениях с поддержкой Core.");
+    desc("Все приложения этого комплекта поддерживают общую тему. Если окно не изменилось, открой приложение заново.");
     const themes=el("div","themes");
     themes.setAttribute("role","group");themes.setAttribute("aria-label","Тема оформления");
     for(const [value,name] of [["system","Как в Windows"],["light","Светлая"],["dark","Тёмная"]]){
@@ -100,7 +100,7 @@ function drawCore(all){
       themes.append(b);
     }
     box.append(themes);
-    list.append(coreRow(icon("bell"),"Уведомления","Сообщения о выполненных действиях в Hub и Flow. Ошибки видны всегда.",
+    list.append(coreRow(icon("bell"),"Уведомления","Сообщения о выполненных действиях в Hub, Flow и Run. Ошибки видны всегда.",
       switchCore("Уведомления",prefs.notifications!==false,()=>editCore("notifications",{enabled:prefs.notifications===false}),"notifications",!!data.broken)));
     const jump=button("",()=>navigate("links"),"square","chevron");
     jump.setAttribute("aria-label","Открыть связи");
@@ -115,7 +115,7 @@ function drawCore(all){
     const rows=coreTab==="keys"?installed:[hub,...installed];
     if(!rows.length)box.append(el("p","muted","Установи приложение в каталоге, чтобы назначить клавиши."));
     for(const p of rows){
-      const id=p.id, mark=id===hub.id?icon("grid"):artwork(p.key);
+      const id=p.id, mark=artwork(p.key);
       if(coreTab==="startup"){
         const on=startup[id];
         list.append(coreRow(mark,p.name,on==null?"Автозапуск недоступен или запись занята":id==="native.clip"?"В фоне":p.help||"Лаунчер",

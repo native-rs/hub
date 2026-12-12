@@ -79,17 +79,16 @@ fn eligible(
 ) -> bool {
     let Some(app) = installed else { return true };
     // Never offer a Preview setup over an unrelated or stable installation.
-    let matched = match id {
-        "native.path" => app
-            .executable
-            .parent()
-            .is_some_and(|d| d.ends_with("native Path Preview Local")),
-        "native.flow" => app
-            .executable
-            .parent()
-            .is_some_and(|d| d.ends_with("Flow Preview")),
-        _ => true,
+    let folder = match id {
+        "native.path" => "native Path Preview Local",
+        "native.run" => "native/Run Preview",
+        "native.pack" => "native/Pack Preview",
+        "native.srez" => "native/Srez Preview",
+        "native.clip" => "native/Clip Preview",
+        "native.flow" => "native/Flow Preview",
+        _ => return false,
     };
+    let matched = app.id == id && app.executable.parent().is_some_and(|d| d.ends_with(folder));
     matched && version.is_some_and(|v| newer(&p.version, v))
 }
 
@@ -174,7 +173,33 @@ mod tests {
         app.executable = PathBuf::from("Programs/native/Flow Preview/Flow.exe");
         assert!(eligible(id, p, Some(&app), Some("0.2.0")));
         assert!(!eligible(id, p, Some(&app), None));
-        assert!(!eligible(id, p, Some(&app), Some("0.2.2")));
+        assert!(!eligible(id, p, Some(&app), Some(&p.version)));
+    }
+    #[test]
+    fn preview_only_upgrades_the_same_component_and_channel() {
+        for (id, p) in index() {
+            let client = native_contracts::runtime::component(&id).unwrap();
+            let mut app = native_contracts::runtime::Installation {
+                id: id.clone(),
+                name: client.name.into(),
+                enabled: true,
+                actions: vec![],
+                executable: PathBuf::from("Programs/native")
+                    .join(client.name)
+                    .join(client.exe),
+            };
+            assert!(!eligible(&id, &p, Some(&app), Some("0.0.1")));
+            let dir = if id == "native.path" {
+                "native Path Preview Local".into()
+            } else {
+                format!("native/{} Preview", p.file.split('-').next().unwrap())
+            };
+            app.executable = PathBuf::from("Programs").join(dir).join(client.exe);
+            assert!(eligible(&id, &p, Some(&app), Some("0.0.1")), "{id}");
+            assert!(!eligible(&id, &p, Some(&app), Some(&p.version)));
+            assert!(!eligible(&id, &p, Some(&app), Some("99.0.0")));
+            assert!(!eligible(&id, &p, Some(&app), None));
+        }
     }
     #[test]
     fn altered_installers_are_rejected() {

@@ -4,7 +4,7 @@ import os,json,shutil
 from playwright.sync_api import sync_playwright
 base=Path(__file__).resolve().parents[1]
 src=base/'ui'
-html=(src/'index.html').read_text().replace('__VERSION__','0.4.0')
+html=(src/'index.html').read_text().replace('__VERSION__','0.4.1')
 for token,file in [('TOKENS','native-ui.v2.css'),('STYLE','style.css'),('ICONS','icons.js'),('CORE','core.js'),('ONLINE','online.js'),('SCRIPT','script.js')]:
     html=html.replace('__'+token+'__',(src/file).read_text())
 html=html.replace('<script>', '<script>window.calls=[];window.ipc={postMessage:s=>calls.push(JSON.parse(s))}</script><script>',1)
@@ -28,8 +28,20 @@ with sync_playwright() as pw:
     render(demo)
     p.evaluate('document.fonts.ready')
     assert p.locator('.help').evaluate_all("labels=>labels.every(l=>l.clientHeight<24)")
+    assert p.locator(".card .art").count()==8
+    assert p.evaluate("""() => [...document.querySelectorAll('.card .art')].every(svg =>
+        svg.getAttribute('viewBox')==='0 0 24 24' && svg.querySelector('path').getBBox().width>12
+        && svg.querySelector('path').getAttribute('fill')==='currentColor')""")
+    def check_theme():
+        assert p.evaluate("""() => {
+            const css=getComputedStyle(document.documentElement);
+            return ['bg','ink','line','quiet','card'].every((name,i)=>
+              css.getPropertyValue('--'+name).trim()===css.getPropertyValue('--native-'+['canvas','ink','rule','muted','paper'][i]).trim())
+        }""")
+    check_theme()
     shot("light")
     p.emulate_media(color_scheme="dark")
+    check_theme()
     shot("dark")
 
     assert p.locator('.card').count()==8
@@ -95,7 +107,7 @@ with sync_playwright() as pw:
     assert p.locator('#badge').inner_text()=='1'
     assert p.locator('#items .primary').count()==1
     assert p.locator('.summary .newer').is_visible()
-    assert p.locator('.summary .newer').inner_text()=='0.2.0 → 0.2.2'
+    assert p.locator('.summary .newer').inner_text()=="0.2.0 → "+pkgs["native.flow"]["version"]
     shot("updates")
     render(dict(full,online=dict(checking=True)))
     assert p.locator('#items .primary').is_enabled()
