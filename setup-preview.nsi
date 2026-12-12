@@ -1,6 +1,6 @@
 Unicode true
 !ifndef PREVIEW_VERSION
-!define PREVIEW_VERSION "0.6.0"
+!define PREVIEW_VERSION "0.6.1"
 !endif
 RequestExecutionLevel user
 ManifestDPIAware true

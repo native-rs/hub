@@ -1,5 +1,5 @@
 use crate::{
-    account, packages,
+    packages,
     releases::{Client, Offer, Ready, Result, STOP},
     versions,
 };
@@ -28,7 +28,6 @@ pub struct Online {
     folder: PathBuf,
     events: mpsc::Receiver<Event>,
     tx: mpsc::Sender<Event>,
-    connected: bool,
     checking: bool,
     checked: Option<u64>,
     next: Instant,
@@ -74,7 +73,6 @@ impl Online {
             folder,
             events,
             tx,
-            connected: account::token().is_some(),
             checking: false,
             checked: None,
             next: Instant::now(),
@@ -89,7 +87,7 @@ impl Online {
         }
     }
     pub fn state(&self) -> Value {
-        json!({"connected":self.connected,"checking":self.checking,"checked":self.checked,
+        json!({"checking":self.checking,"checked":self.checked,
             "offers":self.offers,"issues":self.issues,"error":self.failed,"downloading":self.downloading,
             "percent":self.percent,"ready":self.ready.as_ref().map(|r|&r.offer.target.id)})
     }
@@ -102,49 +100,34 @@ impl Online {
     pub fn pending(&self) -> bool {
         self.busy() || self.ready.is_some()
     }
-    pub fn credentials_changed(&mut self) {
-        self.connected = account::token().is_some();
-        self.offers.clear();
-        self.issues.clear();
-        self.checked = None;
-        self.failed = None;
-        self.next = Instant::now();
-    }
     pub fn due(&self) -> bool {
-        self.connected && !self.pending() && Instant::now() >= self.next
+        !self.pending() && Instant::now() >= self.next
     }
     pub fn check(&mut self, c: &Catalog) -> &'static str {
         if self.pending() {
             return "Сначала заверши текущее действие";
         }
+        self.offers.clear();
+        self.issues.clear();
+        self.checked = None;
         self.next = Instant::now() + Duration::from_secs(6 * 3600);
         let mut targets = vec![];
         let mut issues = Issues::new();
-        for app in c.list() {
-            if native_contracts::runtime::component(&app.id).is_none()
-                || matches!(
-                    app.id.as_str(),
-                    "native.hub" | "native.ctrl" | "native.shift"
-                )
-            {
-                continue;
-            }
-            if let Some(t) = versions::target(c, &app.id) {
-                targets.push(t)
-            } else {
-                issues.insert(app.id, "Не удалось определить версию");
-            }
-        }
         if let Some(hub) = versions::target(c, "native.hub") {
-            targets.push(hub)
+            targets.push(hub);
+        }
+        for id in packages::ids() {
+            if let Some(t) = versions::target(c, &id) {
+                targets.push(t);
+            } else {
+                issues.insert(id, "Не удалось определить версию");
+            }
         }
         let tx = self.tx.clone();
-        let token = account::token();
-        self.connected = token.is_some();
         self.checking = true;
         self.failed = None;
         std::thread::spawn(move || {
-            let client = Client::new(token);
+            let client = Client::new();
             let mut offers = Offers::new();
             let mut blocked = None;
             for target in targets {
@@ -192,7 +175,7 @@ impl Online {
         self.cancel = Arc::new(AtomicBool::new(false));
         let stop = self.cancel.clone();
         std::thread::spawn(move || {
-            let result = Client::new(account::token()).download(&o, &dir, &stop, |p| {
+            let result = Client::new().download(&o, &dir, &stop, |p| {
                 let _ = tx.send(Event::Progress(p));
             });
             let _ = tx.send(Event::Finished(result));
@@ -211,7 +194,10 @@ impl Online {
             match event {
                 Event::Progress(p) => self.percent = p,
                 Event::Checked(mut offers, issues) => {
-                    offers.retain(|id, o| versions::target(c, id).as_ref() == Some(&o.target));
+                    offers.retain(|id, o| {
+                        versions::target(c, id).as_ref() == Some(&o.target)
+                            && !packages::prefer_local(c, id, &o.version)
+                    });
                     self.offers = offers;
                     self.issues = issues;
                     self.checking = false;
@@ -263,7 +249,12 @@ impl Online {
             .current_dir(ready.dir.path())
             .spawn()
             .map_err(|_| "Не удалось открыть мастер установки")?;
-        self.installing = Some(ready);
+        if id == "native.hub" {
+            // The updater runs after Hub exits. Let the next launch clean this directory.
+            let _ = ready.dir.keep();
+        } else {
+            self.installing = Some(ready);
+        }
         Ok(child)
     }
     pub fn finished(&mut self) {

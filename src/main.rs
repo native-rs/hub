@@ -6,8 +6,6 @@ use native_contracts::{
 use serde::Deserialize;
 use std::io;
 
-#[cfg(windows)]
-mod account;
 #[cfg(any(windows, test))]
 mod catalog;
 #[cfg(windows)]
@@ -42,10 +40,6 @@ enum Command {
     AutoCheck {
         enabled: bool,
     },
-    #[cfg(windows)]
-    Connect,
-    #[cfg(windows)]
-    Disconnect,
     #[cfg(windows)]
     Download {
         id: String,
@@ -106,8 +100,6 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         Command::Core { .. }
         | Command::CheckUpdates
         | Command::AutoCheck { .. }
-        | Command::Connect
-        | Command::Disconnect
         | Command::Download { .. }
         | Command::CancelDownload
         | Command::Apply { .. }
@@ -211,6 +203,8 @@ mod tests {
     #[test]
     fn reject_unknown_input() {
         for s in [
+            r#"{"cmd":"connect"}"#,
+            r#"{"cmd":"disconnect"}"#,
             r#"{"cmd":"exec","path":"test"}"#,
             r#"{"cmd":"open","id":"native.path","args":["x"]}"#,
         ] {

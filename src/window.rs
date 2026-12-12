@@ -8,12 +8,38 @@ use windows_sys::{
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
     w,
 };
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Preferences {
     list: bool,
     alphabetical: bool,
-    #[serde(default)]
+    #[serde(default = "automatic_checks")]
     automatic: bool,
+}
+fn automatic_checks() -> bool { true }
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self { list: false, alphabetical: false, automatic: true }
+    }
+}
+
+fn fit_window(width: f32, height: f32) -> (f32, f32) {
+    ((width - 48.).clamp(600., 1152.), (height - 76.).clamp(414., 764.))
+}
+
+fn initial_size() -> (f32, f32) {
+    // Size the client area in logical pixels and leave room for the Windows frame.
+    let mut rect = RECT::default();
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, std::ptr::addr_of_mut!(rect).cast(), 0)
+    };
+    if ok == 0 { return (900., 580.); }
+    let scale = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() }.max(96) as f32 / 96.;
+    fit_window((rect.right - rect.left) as f32 / scale, (rect.bottom - rect.top) as f32 / scale)
+}
+
+fn columns(width: f32, rail: f32) -> usize {
+    ((width - rail - 24.) / 264.).floor().clamp(1., 4.) as usize
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -39,8 +65,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     desktop::open(
         "native. / Hub",
-        (1080., 752.),
-        (640., 445.),
+        initial_size(),
+        (600., 414.),
         false,
         "Поиск по каталогу",
         Box::new(move |target| {
@@ -112,21 +138,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .is_err()
                             {
                                 status = "Не удалось сохранить настройки";
-                            }
-                            true
-                        }
-                        Ok(cmd @ (Command::Connect | Command::Disconnect)) => {
-                            if online.pending() {
-                                status = "Сначала заверши текущее действие"
-                            } else {
-                                status = if matches!(cmd, Command::Connect) {
-                                    account::connect(target as HWND)
-                                } else if account::forget() {
-                                    "Доступ GitHub удалён из Windows"
-                                } else {
-                                    "Не удалось отключить GitHub"
-                                };
-                                online.credentials_changed();
                             }
                             true
                         }
@@ -333,6 +344,8 @@ fn flow_label(c: &Catalog) -> Option<String> {
 use native_ui::{Icon, gpui_kit::gpui_rgb};
 fn product_icon(id: &str) -> Icon {
     match id {
+        "native.hub" => Icon::Home,
+        "native.disk" => Icon::Filter,
         "native.path" => Icon::Folder,
         "native.srez" => Icon::Cut,
         "native.clip" => Icon::Paste,
@@ -369,22 +382,23 @@ impl Desktop {
     }
     pub(crate) fn act(&mut self, a: Value, w: &mut Window, cx: &mut Context<Self>) {
         match a["ui"].as_str() {
+            Some("download") => {
+                self.act(json!({"ui":"page","page":"updates"}), w, cx);
+                (self.send)(json!({"cmd":"download","id":a["id"],"version":a["version"]}));
+            }
             Some("page") => {
                 self.page = text(&a["page"]);
                 self.local["detail"] = Value::Null;
                 self.local["key"] = Value::Null;
                 self.local["confirm"] = Value::Null;
                 self.reset(w, cx);
-                if self.page == "core" {
+                if matches!(self.page.as_str(), "core" | "updates") {
                     w.focus(&self.focus, cx);
                 }
             }
             Some("detail") => {
-                self.local["detail"] = if self.local["detail"] == a["id"] {
-                    Value::Null
-                } else {
-                    a["id"].clone()
-                }
+                self.local["detail"] = a["id"].clone();
+                w.focus(&self.focus, cx);
             }
             Some("key") => {
                 self.local["key"] = a["id"].clone();
@@ -393,10 +407,20 @@ impl Desktop {
             Some("ask") => {
                 self.local["confirm"] = a["action"].clone();
                 self.local["migration"] = a["migration"].clone();
-                self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                w.focus(&self.focus, cx);
             }
-            Some("dismiss") => self.local["confirm"] = Value::Null,
+            Some("dismiss") => {
+                if self.local["confirm"].is_null() {
+                    self.local["detail"] = Value::Null;
+                } else {
+                    self.local["confirm"] = Value::Null;
+                }
+                if self.local["detail"].is_null() && !matches!(self.page.as_str(), "core" | "updates") {
+                    self.query.update(cx, |v, cx| v.focus(w, cx));
+                }
+            }
             Some("accept") => {
+                self.local["detail"] = Value::Null;
                 let cmd = self.local["confirm"].take();
                 if !cmd.is_null() {
                     (self.send)(cmd)
@@ -408,6 +432,17 @@ impl Desktop {
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = e.keystroke.key.as_str();
+        if !self.local["confirm"].is_null() || !self.local["detail"].is_null() {
+            if k == "escape" {
+                self.act(json!({"ui":"dismiss"}), w, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if e.keystroke.modifiers.control && k == "4" {
+            self.act(json!({"ui":"page","page":"updates"}), w, cx);
+            return;
+        }
         if let Some(id) = self.local["key"].as_str() {
             if k == "escape" {
                 self.local["key"] = Value::Null;
@@ -427,7 +462,7 @@ impl Desktop {
             self.local["detail"] = Value::Null;
             self.reset(w, cx)
         } else if k == "f5" {
-            (self.send)(json!({"cmd":"refresh"}))
+            (self.send)(json!({"cmd":if self.page == "updates" { "check_updates" } else { "refresh" }}))
         }
     }
     fn settings(&self, cx: &mut Context<Self>) -> Div {
@@ -462,17 +497,11 @@ impl Desktop {
             list = list.child(theme).child(
                 self.item()
                     .child(self.labels("Уведомления", "Сообщения о выполненных действиях"))
-                    .child(self.button(
-                        "notifications",
-                        if on {
-                            "Включены"
-                        } else {
-                            "Выключены"
-                        },
-                        on,
-                        core(json!({"kind":"notifications","enabled":!on})),
-                        cx,
-                    )),
+                    .child(self.theme.toggle_switch(on, Default::default()).id("notifications").cursor_pointer()
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.act(core(json!({"kind":"notifications","enabled":!on})), w, cx);
+                            cx.notify();
+                        }))),
             );
         }
         list = list.child(self.item().child(self.labels(
@@ -547,83 +576,66 @@ impl Desktop {
             self.data["rejected"].as_u64().unwrap_or_default()
         ))))
     }
+    fn display_name(&self, id: &str) -> String {
+        if id == ID { return "Hub".into(); }
+        self.local["catalog"].as_array().into_iter().flatten()
+            .find(|app| app["id"] == id)
+            .map(|app| text(&app["name"]))
+            .unwrap_or_else(|| id.trim_start_matches("native.").to_owned())
+    }
     fn online_panel(&self, cx: &mut Context<Self>) -> Div {
         let s = &self.data["online"];
-        let connected = s["connected"] == true;
-        let mut row = self.item().flex_wrap().child(self.labels(
-            "GitHub Releases",
-            if connected {
-                "Подключено"
-            } else {
-                "Для закрытых выпусков нужен токен с доступом Contents · Read-only"
-            },
-        ));
-        row = row.child(self.button(
-            "connect",
-            if connected {
-                "Заменить токен"
-            } else {
-                "Подключить"
-            },
-            !connected,
-            json!({"cmd":"connect"}),
-            cx,
-        ));
-        if connected {
-            row = row.child(self.button(
-                "disconnect",
-                "Отключить",
-                false,
-                json!({"ui":"ask","action":{"cmd":"disconnect"}}),
-                cx,
-            ))
+        let auto = self.data["preferences"]["automatic"] == true;
+        let checking = s["checking"] == true;
+        let busy = !s["downloading"].is_null() || !s["ready"].is_null()
+            || !self.data["installing"].is_null();
+        let count = s["offers"].as_object().into_iter().flatten().filter(|(_, o)| o["fresh"] != true).count();
+        let errors = s["issues"].as_object().is_some_and(|o| !o.is_empty());
+        let summary = if checking {
+            "Проверяем версии на GitHub…".to_string()
+        } else if count > 0 {
+            format!("Доступно обновлений · {count}")
+        } else if errors {
+            "Часть приложений не удалось проверить".to_string()
+        } else if s["checked"].is_number() {
+            "Обновлений нет".to_string()
+        } else {
+            "Hub и приложения каталога".to_string()
+        };
+        let mut row = self.item().py(px(14.)).child(self.theme.icon(Icon::Download))
+            .child(self.labels(summary, "Публичные выпуски GitHub"));
+        if !checking && !busy {
+            row = row.child(self.button("check", "Проверить", true, json!({"cmd":"check_updates"}), cx));
         }
-        let mut pane = div().child(row);
-        if connected {
-            let auto = self.data["preferences"]["automatic"] == true;
-            pane = pane.child(
-                self.item()
-                    .flex_wrap()
-                    .child(self.labels(
-                        "При запуске и каждые 6 часов",
-                        "Установка только с подтверждением",
-                    ))
-                    .child(self.button(
-                        "auto",
-                        if auto {
-                            "Включено"
-                        } else {
-                            "Выключено"
-                        },
-                        auto,
-                        json!({"cmd":"auto_check","enabled":!auto}),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "check",
-                        if s["checking"] == true {
-                            "Проверка…"
-                        } else {
-                            "Проверить"
-                        },
-                        false,
-                        json!({"cmd":"check_updates"}),
-                        cx,
-                    )),
-            );
-        }
-        if s["error"] == true || s["error"].is_string() {
-            pane = pane.child(
-                self.item()
-                    .child("Не удалось проверить выпуски. Проверьте подключение и доступ."),
-            )
+        let mut pane = div().child(row).child(
+            self.item().py(px(12.))
+                .child(self.labels("Автопроверка", "При запуске и каждые 6 часов"))
+                .child(self.theme.toggle_switch(auto, Default::default()).id("auto").cursor_pointer()
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.act(json!({"cmd":"auto_check","enabled":!auto}), w, cx);
+                        cx.notify();
+                    }))),
+        );
+        if let Some(err) = s["error"].as_str() {
+            pane = pane.child(self.item().child(err.to_owned()));
         }
         if let Some(issues) = s["issues"].as_object() {
+            let mut shown = std::collections::BTreeSet::new();
             for (id, err) in issues {
-                pane = pane.child(self.item().child(self.labels(id.clone(), text(err))))
+                let reason = text(err);
+                if crate::releases::blocks_remaining_checks(&reason) {
+                    if shown.insert(reason.clone()) {
+                        pane = pane.child(self.item().child(reason));
+                    }
+                } else {
+                    pane = pane.child(self.item().child(self.labels(self.display_name(id), reason)));
+                }
             }
         }
         for (id, o) in s["offers"].as_object().into_iter().flatten() {
+            if o["fresh"] == true && s["ready"] != *id && s["downloading"] != *id {
+                continue;
+            }
             let version = &o["version"];
             let ready = s["ready"] == *id;
             let downloading = s["downloading"] == *id;
@@ -632,7 +644,7 @@ impl Desktop {
                 .flex_wrap()
                 .child(self.theme.icon(product_icon(id)))
                 .child(self.labels(
-                    format!("{}   ·   {}", id, text(version)),
+                    format!("{}   ·   {}", self.display_name(id), text(version)),
                     if ready {
                         "SHA-256 проверен".into()
                     } else if downloading {
@@ -654,10 +666,18 @@ impl Desktop {
                     json!({"cmd":"download","id":id,"version":version}),
                 )
             };
-            row = row.child(self.button(format!("offer-{id}"), label, true, cmd, cx));
+            if !busy || ready || downloading {
+                row = row.child(self.button(format!("offer-{id}"), label, true, cmd, cx));
+            }
+            if ready {
+                row = row.child(self.button(format!("cancel-{id}"), "Отменить", false, json!({"cmd":"cancel_download"}), cx));
+            }
             pane = pane.child(row);
+            if downloading {
+                pane = pane.child(self.theme.progress(s["percent"].as_f64().unwrap_or_default() as f32 / 100.));
+            }
         }
-        pane.child(self.item().child(self.heading("Локальные пакеты")))
+        pane
     }
     fn product(&self, p: &Value, grid: bool, cx: &mut Context<Self>) -> Div {
         let id = text(&p["id"]);
@@ -665,24 +685,26 @@ impl Desktop {
         let installed = a.is_object();
         let enabled = a["enabled"] == true;
         let pkg = &self.data["packages"][&id];
-        let details = self.local["detail"] == id;
+        let remote = &self.data["online"]["offers"][&id];
         let version = if installed {
             &self.data["versions"][&id]
-        } else {
+        } else if remote.is_object() {
+            &remote["version"]
+        } else if pkg["available"] == true {
             &pkg["version"]
+        } else {
+            &Value::Null
         };
         let badge = if installed {
-            if enabled {
-                "Установлено"
-            } else {
-                "Связь отключена"
-            }
-        } else if pkg["available"] == true {
-            "Доступно"
+            if enabled { "Установлено" } else { "Связь отключена" }
+        } else if remote.is_object() || pkg["available"] == true {
+            "Preview"
         } else if p["planned"] == true {
             "В планах"
+        } else if self.data["online"]["checking"] == true {
+            "Проверка…"
         } else {
-            "Нет пакета"
+            "Нет установщика"
         };
         let sub = if id == "native.flow" && enabled && self.data["flow"].is_string() {
             text(&self.data["flow"])
@@ -692,16 +714,20 @@ impl Desktop {
         let title = self
             .row(
                 format!("detail-{id}"),
-                details,
+                false,
                 json!({"ui":"detail","id":id}),
                 cx,
             )
-            .flex_1()
-            .min_w_0()
-            .child(self.theme.icon(product_icon(&id)))
-            .child(self.labels(text(&p["name"]), sub));
+            .when(!grid, |d| d.flex_1())
+            .w_full().min_w_0().px(px(6.)).py(px(6.))
+            .child(div().size(px(36.)).flex_shrink_0().flex().items_center().justify_center()
+                .rounded(px(8.)).bg(gpui_rgb(self.theme.tokens.colors.canvas))
+                .child(self.theme.icon(product_icon(&id)).text_size(px(18.))))
+            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.))
+                .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(text(&p["name"])))
+                .child(self.caption(sub)));
         let mut ops = div().flex().flex_wrap().items_center().gap(px(4.));
-        if self.page == "links" || details {
+        if self.page == "links" {
             if installed {
                 ops = ops.child(self.button(
                     format!("link-{id}"),
@@ -724,11 +750,14 @@ impl Desktop {
                 cx,
             ));
         }
-        if self.page != "links"
-            && pkg["usable"] == true
-            && self.data["installing"].is_null()
+        let can_install = self.page != "links" && self.data["installing"].is_null()
             && self.data["online"]["downloading"].is_null()
-        {
+            && self.data["online"]["ready"].is_null();
+        if can_install && remote.is_object() {
+            ops = ops.child(self.button(format!("get-{id}"),
+                if installed { "Обновить" } else { "Загрузить" }, true,
+                json!({"ui":"download","id":id,"version":remote["version"]}), cx));
+        } else if can_install && pkg["usable"] == true {
             ops = ops.child(self.button(
                 format!("install-{id}"),
                 if installed {
@@ -736,7 +765,7 @@ impl Desktop {
                 } else {
                     "Установить"
                 },
-                true,
+                installed,
                 json!({"ui":"ask","action":{"cmd":"install","id":id}}),
                 cx,
             ))
@@ -744,19 +773,19 @@ impl Desktop {
         let note = if self.data["installing"] == id {
             "Идёт установка".into()
         } else {
-            format!("{badge}  {}", text(version))
+            if version.is_string() { format!("{badge}  {}", text(version)) } else { badge.into() }
         };
-        let mut card = div()
-            .p(px(8.))
+        let card = div()
+            .p(px(10.)).w_full().bg(gpui_rgb(self.theme.tokens.colors.paper))
             .min_w_0()
             .border_1()
             .border_color(gpui_rgb(self.theme.tokens.colors.rule))
-            .rounded(px(9.))
+            .rounded(px(8.))
             .child(
                 div()
                     .flex()
                     .when(grid, |s| s.flex_col())
-                    .gap(px(4.))
+                    .gap(px(8.))
                     .child(title)
                     .child(
                         div()
@@ -765,13 +794,67 @@ impl Desktop {
                             .flex_wrap()
                             .justify_between()
                             .gap(px(6.))
-                            .px(px(8.))
+                            .min_h(px(30.)).px(px(6.))
                             .child(self.caption(note))
                             .child(ops),
                     ),
             );
-        if details {
-            let mut more = div().flex().flex_wrap().gap(px(5.));
+        card
+    }
+
+    fn overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
+        let c = self.theme.tokens.colors;
+        let confirm = &self.local["confirm"];
+        let asking = !confirm.is_null();
+        let id = if asking { confirm["id"].as_str()? } else { self.local["detail"].as_str()? };
+        let product = self.local["catalog"].as_array()?.iter().find(|p| p["id"] == id);
+        let empty = Value::Null;
+        let p = product.unwrap_or(&empty);
+        let a = &p["app"];
+        let installed = a.is_object() || id == ID;
+        let enabled = a["enabled"] == true;
+        let name = self.display_name(id);
+        let pkg = &self.data["packages"][id];
+        let offer = &self.data["online"]["offers"][id];
+        let version = if asking && confirm["version"].is_string() {
+            text(&confirm["version"])
+        } else if asking {
+            text(&pkg["version"])
+        } else if installed {
+            text(&self.data["versions"][id])
+        } else if offer.is_object() {
+            text(&offer["version"])
+        } else if pkg["available"] == true {
+            text(&pkg["version"])
+        } else { String::new() };
+        let heading = if asking {
+            if installed { format!("Обновить {name}?") } else { format!("Установить {name}?") }
+        } else { name };
+        let subtitle = if version.is_empty() { text(&p["help"]) }
+            else if asking && confirm["cmd"] == "apply" { format!("Версия {version}  ·  SHA-256 проверен") }
+            else if asking { format!("Версия {version}  ·  Из комплекта Hub") }
+            else { format!("{}  ·  {version}", text(&p["help"])) };
+        let message = if !asking {
+            text(&p["about"])
+        } else if self.local["migration"] == true {
+            "Path Rebuilt установится отдельно. Перед запуском мастера закройте обе версии Path.".into()
+        } else if id == ID {
+            "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте.".into()
+        } else if installed {
+            "Сохраните работу и закройте приложение, в том числе в трее. Затем запустите мастер обновления.".into()
+        } else {
+            "Откроется мастер установки. Остальные приложения из каталога установлены не будут.".into()
+        };
+        let mut body = div().flex().flex_col().gap(px(16.)).p(px(22.))
+            .child(div().flex().items_center().gap(px(12.))
+                .child(div().size(px(44.)).rounded(px(8.)).flex_shrink_0().flex().items_center().justify_center()
+                    .bg(gpui_rgb(c.canvas)).child(self.theme.icon(product_icon(id)).text_size(px(20.))))
+                .child(div().flex().flex_col().flex_1().min_w_0().gap(px(3.))
+                    .child(self.heading(heading).text_size(px(19.)).truncate())
+                    .child(self.caption(subtitle))))
+            .child(div().text_size(px(14.)).child(message));
+        if !asking && installed {
+            let mut more = div().flex().flex_wrap().gap(px(6.));
             if installed {
                 more = more.child(self.button(
                     format!("folder-{id}"),
@@ -817,22 +900,37 @@ impl Desktop {
                     }
                 }
             }
-            card = card.child(
-                div()
-                    .p(px(8.))
-                    .text_size(px(13.))
-                    .child(text(&p["about"]))
-                    .child(more)
-                    .children(
-                        a["actions"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .map(|action| self.caption(text(action))),
-                    ),
-            );
+
+            more = more.child(self.button("modal-link", if enabled { "Отключить связь" } else { "Включить связь" },
+                false, json!({"cmd":"link","id":id,"enabled":!enabled}), cx));
+            body = body.child(more);
         }
-        card
+        let mut actions = div().flex().justify_end().items_center().gap(px(8.)).px(px(20.)).py(px(14.))
+            .border_t_1().border_color(gpui_rgb(c.rule)).bg(gpui_rgb(c.canvas))
+            .child(self.button("dismiss", if asking { "Отмена" } else { "Закрыть" }, false, json!({"ui":"dismiss"}), cx));
+        if asking {
+            actions = actions.child(self.button("accept", if installed { "Обновить" } else { "Установить" },
+                true, json!({"ui":"accept"}), cx));
+        } else if offer.is_object() && self.data["online"]["ready"].is_null() && self.data["online"]["downloading"].is_null() {
+            actions = actions.child(self.button("download-selected", "Загрузить", true,
+                json!({"ui":"download","id":id,"version":offer["version"]}), cx));
+        } else if pkg["usable"] == true && self.data["installing"].is_null() {
+            actions = actions.child(self.button("install-selected", if installed { "Обновить" } else { "Установить" },
+                true, json!({"ui":"ask","action":{"cmd":"install","id":id}}), cx));
+        } else if enabled {
+            actions = actions.child(self.button("open-selected", "Открыть", true, json!({"cmd":"open","id":id}), cx));
+        }
+        let dialog = div().id("hub-dialog").w(px(432.)).bg(gpui_rgb(c.paper))
+            .border_1().border_color(gpui_rgb(c.edge)).rounded(px(12.)).overflow_hidden()
+            .occlude().on_click(|_, _, cx| cx.stop_propagation())
+            .child(body).child(actions);
+        Some(div().id("hub-overlay").absolute().inset_0().occlude()
+            .flex().items_center().justify_center().bg(gpui::rgba(0x00000066))
+            .on_click(cx.listener(|this, _, w, cx| {
+                this.act(json!({"ui":"dismiss"}), w, cx);
+                cx.notify();
+            }))
+            .child(dialog))
     }
     pub(crate) fn draw(
         &mut self,
@@ -840,21 +938,26 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let width = f32::from(w.bounds().size.width);
+        let rail = if width < 1040. { 152. } else { 190. };
+        let c = self.theme.tokens.colors;
         let mut nav = div()
-            .w(px(177.))
+            .w(px(rail))
             .flex_shrink_0()
             .p(px(10.))
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(div().p(px(10.)).child(self.heading("native.")));
+            .gap(px(4.))
+            .child(div().flex().items_center().h(px(48.)).px(px(12.)).gap(px(6.))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(20.)).child("native."))
+                .child(div().text_color(gpui_rgb(c.muted)).text_size(px(15.)).child("Hub")));
         let mut title = "Приложения";
         for (page, label, icon) in [
             ("main", "Каталог", Icon::Home),
             ("installed", "Установлено", Icon::View),
             ("links", "Связи", Icon::Share),
             ("updates", "Обновления", Icon::Download),
-            ("core", "Core", Icon::Settings),
+            ("core", "Настройки", Icon::Settings),
         ] {
             if self.page == page {
                 title = label
@@ -866,13 +969,16 @@ impl Desktop {
                     json!({"ui":"page","page":page}),
                     cx,
                 )
+                .h(px(40.)).py(px(0.)).px(px(5.)).gap(px(8.))
+                .child(div().w(px(3.)).h(px(16.)).rounded(px(2.))
+                    .when(self.page == page, |d| d.bg(gpui_rgb(c.action))))
                 .child(self.theme.icon(icon))
-                .child(label),
+                .child(div().whitespace_nowrap().child(label)),
             );
         }
         nav = nav.child(div().flex_1()).child(self.button(
             "manage",
-            "Управление в ОС",
+            "Приложения ОС",
             false,
             json!({"cmd":"installed_apps"}),
             cx,
@@ -880,9 +986,10 @@ impl Desktop {
         let prefs = &self.data["preferences"];
         let list = prefs["list"] == true;
         let alpha = prefs["alphabetical"] == true;
-        let mut head = self.theme.toolbar().child(self.heading(title));
-        if self.page != "core" {
-            head = head.child(self.filter());
+        let mut head = self.theme.toolbar().h(px(62.)).flex_shrink_0().px(px(16.)).gap(px(12.))
+            .child(self.heading(title).text_size(px(20.)).flex_shrink_0());
+        if !matches!(self.page.as_str(), "core" | "updates") {
+            head = head.child(self.filter().bg(gpui_rgb(c.canvas)).border_color(gpui_rgb(c.rule)));
             if matches!(self.page.as_str(), "main" | "installed") {
                 head = head
                     .child(self.button(
@@ -901,29 +1008,8 @@ impl Desktop {
                     ));
             }
         }
-        let mut pane = self.panel();
-        let confirm = &self.local["confirm"];
-        if !confirm.is_null() {
-            let label = if confirm["cmd"] == "disconnect" {
-                "Удалить токен с этого компьютера?"
-            } else if self.local["migration"] == true {
-                "Новый Path установится отдельно. Закройте обе версии перед установкой."
-            } else if confirm["id"] == ID {
-                "Hub закроется после запуска мастера."
-            } else {
-                "Сохраните работу и закройте приложение, включая значок в трее."
-            };
-            pane = pane.child(
-                self.item()
-                    .flex_wrap()
-                    .child(self.labels(
-                        format!("Подтвердите действие   {}", text(&confirm["id"])),
-                        label,
-                    ))
-                    .child(self.button("dismiss", "Назад", false, json!({"ui":"dismiss"}), cx))
-                    .child(self.button("accept", "Продолжить", true, json!({"ui":"accept"}), cx)),
-            );
-        }
+        let mut pane = self.panel().p(px(12.)).when(matches!(self.page.as_str(), "main" | "installed"),
+            |d| d.bg(gpui_rgb(c.canvas)));
         if self.page == "core" {
             pane = pane.child(self.settings(cx));
         } else {
@@ -931,11 +1017,11 @@ impl Desktop {
                 pane = pane.child(self.online_panel(cx));
             }
             let q = self.search.to_lowercase();
-            let width = f32::from(w.bounds().size.width);
+            let mut plans = Vec::new();
             let cols = if list || !matches!(self.page.as_str(), "main" | "installed") {
                 1
             } else {
-                ((width - 195.) / 325.).floor().clamp(1., 4.) as usize
+                columns(width, rail)
             };
             let mut visible = Vec::new();
             for p in self.local["catalog"].as_array().into_iter().flatten() {
@@ -943,7 +1029,9 @@ impl Desktop {
                 if matches!(self.page.as_str(), "links" | "installed") && !p["app"].is_object() {
                     continue;
                 }
-                if self.page == "updates" && self.data["packages"][&id]["available"] != true {
+                if self.page == "updates" && (!p["app"].is_object()
+                    || self.data["packages"][&id]["usable"] != true
+                    || self.data["online"]["offers"][&id].is_object()) {
                     continue;
                 }
                 let hay = format!(
@@ -952,14 +1040,20 @@ impl Desktop {
                 )
                 .to_lowercase();
                 if q.split_whitespace().all(|w| hay.contains(w)) {
-                    visible.push(p)
+                    if p["planned"] == true && !p["app"].is_object() && q.trim().is_empty() {
+                        plans.push(text(&p["name"]));
+                    } else {
+                        visible.push(p)
+                    }
                 }
             }
-            if visible.is_empty() {
-                pane = pane.child(
-                    self.item()
-                        .child(self.caption("Нет подходящих компонентов")),
-                )
+            if visible.is_empty() && self.page != "updates" {
+                let message = if !q.is_empty() { "Ничего не найдено" }
+                    else if matches!(self.page.as_str(), "links" | "installed") { "Сначала установите приложение из каталога" }
+                    else { "Загрузка каталога…" };
+                pane = pane.child(div().p(px(20.)).child(self.caption(message)));
+            } else if self.page == "updates" && !visible.is_empty() {
+                pane = pane.child(self.item().child(self.heading("Обновления из комплекта")));
             }
             for chunk in visible.chunks(cols) {
                 let mut row = div().flex().w_full().gap(px(8.)).pb(px(8.));
@@ -976,8 +1070,11 @@ impl Desktop {
                 }
                 pane = pane.child(row);
             }
+            if !plans.is_empty() {
+                pane = pane.child(div().px(px(6.)).py(px(10.)).child(self.caption(format!("В планах    {}", plans.join("   ·   ")))));
+            }
         }
-        shell
+        shell.relative()
             .child(
                 div().flex().flex_1().min_h_0().child(nav).child(
                     div()
@@ -985,13 +1082,43 @@ impl Desktop {
                         .flex_col()
                         .flex_1()
                         .min_w_0()
+                        .border_l_1().border_color(gpui_rgb(c.rule))
                         .child(head)
                         .child(pane),
                 ),
             )
             .child(self.theme.status_bar(
-                text(&self.data["status"]),
+                if self.data["status"].as_str().is_some_and(|s| !s.is_empty()) {
+                    text(&self.data["status"])
+                } else if self.data["online"]["checking"] == true {
+                    "Проверка обновлений…".to_string()
+                } else {
+                    let updates = self.data["online"]["offers"].as_object().into_iter().flatten().filter(|(_, o)| o["fresh"] != true).count();
+                    if updates > 0 { format!("Доступно обновлений · {updates}") }
+                    else { "Windows 11   ·   Preview".to_string() }
+                },
                 concat!("Hub   ", env!("CARGO_PKG_VERSION")),
             ))
+            .children(self.overlay(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fits_small_work_areas_and_preserves_a_readable_grid() {
+        assert_eq!(fit_window(1024., 720.), (976., 644.));
+        assert_eq!(columns(976., 152.), 3);
+        assert_eq!(columns(600., 152.), 1);
+        assert_eq!(columns(820., 152.), 2);
+    }
+    #[test]
+    fn public_checks_work_without_a_login_and_respect_opt_out() {
+        assert!(Preferences::default().automatic);
+        let p: Preferences = serde_json::from_str(r#"{"list":false,"alphabetical":true,"automatic":false}"#).unwrap();
+        assert!(!p.automatic);
+        let online = online::Online::new(std::env::temp_dir().join("hub-update-tests"));
+        assert!(online.due());
     }
 }
