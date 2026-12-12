@@ -23,6 +23,18 @@ impl Default for Preferences {
     }
 }
 
+fn update_count(data: &Value) -> usize {
+    let offers = &data["online"]["offers"];
+    let remote = offers.as_object().into_iter().flatten()
+        .filter(|(_, o)| o["fresh"] != true).count();
+    let local = data["packages"].as_object().into_iter().flatten()
+        .filter(|(id, pkg)| {
+            let key = id.as_str();
+            pkg["usable"] == true && data["versions"][key].is_string() && !offers[key].is_object()
+        }).count();
+    remote + local
+}
+
 fn fit_window(width: f32, height: f32) -> (f32, f32) {
     ((width - 48.).clamp(600., 1152.), (height - 76.).clamp(414., 764.))
 }
@@ -589,7 +601,7 @@ impl Desktop {
         let checking = s["checking"] == true;
         let busy = !s["downloading"].is_null() || !s["ready"].is_null()
             || !self.data["installing"].is_null();
-        let count = s["offers"].as_object().into_iter().flatten().filter(|(_, o)| o["fresh"] != true).count();
+        let count = update_count(&self.data);
         let errors = s["issues"].as_object().is_some_and(|o| !o.is_empty());
         let summary = if checking {
             "Проверяем версии на GitHub…".to_string()
@@ -603,7 +615,7 @@ impl Desktop {
             "Hub и приложения каталога".to_string()
         };
         let mut row = self.item().py(px(14.)).child(self.theme.icon(Icon::Download))
-            .child(self.labels(summary, "Публичные выпуски GitHub"));
+            .child(self.labels(summary, "GitHub и комплект Hub"));
         if !checking && !busy {
             row = row.child(self.button("check", "Проверить", true, json!({"cmd":"check_updates"}), cx));
         }
@@ -644,7 +656,13 @@ impl Desktop {
                 .flex_wrap()
                 .child(self.theme.icon(product_icon(id)))
                 .child(self.labels(
-                    format!("{}   ·   {}", self.display_name(id), text(version)),
+                    if let Some(current) = self.data["versions"][id.as_str()].as_str().filter(|_| o["fresh"] != true) {
+                        format!("{}   ·   {current} → {}", self.display_name(id), text(version))
+                    } else if id == ID {
+                        format!("Hub   ·   {} → {}", env!("CARGO_PKG_VERSION"), text(version))
+                    } else {
+                        format!("{}   ·   {}", self.display_name(id), text(version))
+                    },
                     if ready {
                         "SHA-256 проверен".into()
                     } else if downloading {
@@ -772,6 +790,8 @@ impl Desktop {
         }
         let note = if self.data["installing"] == id {
             "Идёт установка".into()
+        } else if self.page == "updates" && pkg["usable"] == true && installed {
+            format!("{} → {}", text(version), text(&pkg["version"]))
         } else {
             if version.is_string() { format!("{badge}  {}", text(version)) } else { badge.into() }
         };
@@ -1093,7 +1113,7 @@ impl Desktop {
                 } else if self.data["online"]["checking"] == true {
                     "Проверка обновлений…".to_string()
                 } else {
-                    let updates = self.data["online"]["offers"].as_object().into_iter().flatten().filter(|(_, o)| o["fresh"] != true).count();
+                    let updates = update_count(&self.data);
                     if updates > 0 { format!("Доступно обновлений · {updates}") }
                     else { "Windows 11   ·   Preview".to_string() }
                 },
@@ -1106,6 +1126,22 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn count_local_and_remote_updates_once_and_ignore_new_installs() {
+        let mut data = json!({
+            "versions":{"native.clip":"0.9.0"},
+            "packages":{"native.clip":{"usable":true},"native.pack":{"usable":true}},
+            "online":{"offers":{"native.pack":{"fresh":true}}}
+        });
+        assert_eq!(update_count(&data), 1);
+        data["online"]["offers"]["native.clip"] = json!({"fresh":false});
+        assert_eq!(update_count(&data), 1);
+        data["online"]["offers"]["native.hub"] = json!({"fresh":false});
+        assert_eq!(update_count(&data), 2);
+        data["packages"]["native.clip"]["usable"] = json!(false);
+        data["online"]["offers"] = json!({});
+        assert_eq!(update_count(&data), 0);
+    }
     #[test]
     fn fits_small_work_areas_and_preserves_a_readable_grid() {
         assert_eq!(fit_window(1024., 720.), (976., 644.));
