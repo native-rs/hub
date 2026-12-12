@@ -82,7 +82,7 @@ fn file_version(path: &Path) -> Option<String> {
 pub fn version(app: &Installation) -> Option<String> {
     let ids: &[&str] = match app.id.as_str() {
         "native.path" => &["native.Path", "native.Path.Preview.Setup"],
-        "native.flow" => &["native.Flow"],
+        "native.flow" => &["native.Flow", "native.Flow.Preview"],
         "native.pack" => &["native.Pack"],
         "native.run" => &["native.Run"],
         "native.hub" => &["native.Hub"],
