@@ -1,8 +1,8 @@
-"""Build the four standalone preview setups and pin all six local packages.
+"""Build the seven standalone preview setups and pin all nine local packages.
 
 Inputs are locked Windows x64 release builds (Clip and Srez with
---features hub-preview), the official Srez 0.1.14 CAB contents, WebView2
-loader and prebuilt Path / Flow setups. Run from a trusted build directory.
+--features hub-preview), the official Srez 0.1.14 CAB contents
+and prebuilt Path / Flow setups. Run from a trusted build directory.
 """
 import argparse
 import hashlib
@@ -15,6 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/packages"
 CLIENTS = {
+    "Peek": ("Peek.exe", "peek.exe", "assets/peek.ico", "Предпросмотр изображений и текста."),
+    "Find": ("Find.exe", "find.exe", "assets/find.ico", "Поиск файлов и папок по имени."),
+    "Disk": ("Disk.exe", "disk.exe", "assets/disk.ico", "Анализ содержимого папок и дисков."),
     "Clip": ("rust-clipboard.exe", "Buffer.exe", "assets/buffer.ico", "История буфера обмена."),
     "Run": ("Run.exe", "Run.exe", "assets/mark.ico", "Поиск приложений и команд."),
     "Srez": ("srez.exe", "Srez.exe", "srez/assets/srez.ico", "Снимки и запись экрана."),
@@ -34,11 +37,20 @@ def digest(path):
 def build(args, name, version, src):
     source, exe, icon, summary = CLIENTS[name]
     shutil.copyfile(args.bin / source, src / exe)
-    shutil.copyfile(args.icons / name.lower() / icon, src / "app.ico")
-    flags = []
-    if name in ("Run", "Clip"):
-        flags.append("-DWEB")
-        shutil.copyfile(args.loader, src / "WebView2Loader.dll")
+    shutil.copyfile(args.path / icon if name in ("Peek", "Find", "Disk") else args.icons / name.lower() / icon, src / "app.ico")
+    flags = ["-DNATIVE_BUNDLE"] if args.bundle else []
+    if name in ("Peek", "Find", "Disk"):
+        key = name.lower()
+        flags.append("-DEXT=" + key)
+        meta = args.path / "assets" / (key + ".json")
+        declaration = json.loads(meta.read_text())
+        if declaration["id"] != "native." + key or declaration["version"] != version:
+            raise ValueError(f"Incorrect identity for {name}")
+        shutil.copyfile(meta, src / "native.json")
+        for doc in ("licenses/gpui-apache.txt", "licenses/rustyfiles.txt", "THIRD_PARTY_NOTICES.md"):
+            shutil.copyfile(args.path / doc, src / Path(doc).name)
+    if name in ("Run", "Clip", "Pack"):
+        shutil.copyfile(args.path / "licenses/gpui-apache.txt", src / "gpui-apache.txt")
     if name == "Srez":
         flags.append("-DVIDEO")
         for file, (dest, expected) in VIDEO.items():
@@ -52,8 +64,9 @@ def build(args, name, version, src):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("bin", "icons", "loader", "cab"):
+    for key in ("bin", "icons", "cab", "path"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--bundle", action="store_true", help="Leave payloads uncompressed for solid Hub distribution")
     args = parser.parse_args()
     file = ROOT / "packages.json"
     manifest = json.loads(file.read_text())
