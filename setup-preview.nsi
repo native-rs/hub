@@ -1,4 +1,7 @@
 Unicode true
+!ifndef PREVIEW_VERSION
+!define PREVIEW_VERSION "0.6.0"
+!endif
 RequestExecutionLevel user
 ManifestDPIAware true
 SetCompressor /SOLID lzma
@@ -6,10 +9,12 @@ SetCompressorDictSize 112
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub.Preview_is1"
+!ifndef PROGRAM
 !define PROGRAM "target\x86_64-pc-windows-gnu\release"
-Name "Hub Preview 0.6.0"
+!endif
+Name "Hub Preview ${PREVIEW_VERSION}"
 Caption "native. / Hub"
-OutFile "dist\Hub-Preview-Setup-0.6.0-x64.exe"
+OutFile "dist\Hub-Preview-Setup-${PREVIEW_VERSION}-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\native\Hub Preview"
 !define MUI_ICON "assets\mark.ico"
 !define MUI_UNICON "assets\mark.ico"
@@ -72,7 +77,7 @@ Section
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${ARP}" "DisplayName" "Hub Preview"
-  WriteRegStr HKCU "${ARP}" "DisplayVersion" "0.6.0"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "${PREVIEW_VERSION}"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Hub.exe"
   WriteRegStr HKCU "${ARP}" "Publisher" "native."
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"

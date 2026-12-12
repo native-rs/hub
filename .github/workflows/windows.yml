@@ -1,13 +1,17 @@
 name: Hub
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   desktop:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: |
           $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           Push-Location assets
@@ -54,12 +58,97 @@ jobs:
           $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
           if ($p.ExitCode -or (Test-Path "$dir\Hub.exe") -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
           (Get-FileHash $setup.FullName).Hash | Set-Content dist/SHA256.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: native-hub-setup
           path: dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: native-hub-window
           path: desktop.png
+      - name: Package native. Preview
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          if (!$version) { throw 'No Cargo package version' }
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $compiler)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          New-Item dist/packages -ItemType Directory -Force | Out-Null
+          $catalog = Get-Content packages.json -Raw | ConvertFrom-Json -AsHashtable
+          foreach ($id in $catalog.Keys) {
+            $item = $catalog[$id]
+            $repo = $id -replace '^native\.', ''
+            $tag = $item.version
+            if ($repo -in 'find','peek','disk') {
+              $repo = 'path'
+              $tag = $catalog['native.path'].version
+            }
+            if ($repo -notin 'path','clip','srez','flow','run','pack' -or $item.file -notmatch '^[A-Za-z]+-Preview-Setup-\d+\.\d+\.\d+-x64\.exe$') { throw "Invalid package $id" }
+            $dest = "dist/packages/$($item.file)"
+            Invoke-WebRequest "https://github.com/native-rs/$repo/releases/download/v$tag/$($item.file)" -OutFile $dest -MaximumRetryCount 3
+            if ((Get-Item $dest).Length -ne $item.size -or (Get-FileHash $dest).Hash -ne $item.sha256) { throw "Package mismatch for $id" }
+          }
+          cargo test --locked verify_bundle -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler /V2 "/DPROGRAM=target\release" "/DPREVIEW_VERSION=$version" setup-preview.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item "dist/Hub-Preview-Setup-$version-x64.exe" dist/packages/
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $asset = Get-Item "dist/packages/Hub-Preview-Setup-$version-x64.exe"
+          if (!$asset.Length) { throw 'Empty installer' }
+      - uses: actions/upload-artifact@v5
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: preview-setup
+          path: dist/packages/Hub-Preview-Setup-*-x64.exe
+          if-no-files-found: error
+
+  preview:
+    needs: desktop
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: preview-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: preview-setup
+          path: publish
+      - name: Publish verified Windows Preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          cd publish
+          asset="Hub-Preview-Setup-${version}-x64.exe"
+          test -s "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          sha256sum -c "$asset.sha256"
+          if gh release view "$tag" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/existing.json"; then
+            jq -e --arg file "$asset" '.isPrerelease and (.isDraft | not) and (.assets | map(.name) | index($file) != null and index($file + ".sha256") != null)' "$RUNNER_TEMP/existing.json"
+            echo "Version already published. Existing assets kept."
+            exit 0
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          gh release create "$tag" "$asset" "$asset.sha256" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Hub $version Preview" --notes "Windows 11 x64. Установщик $asset и контрольная сумма SHA-256."
+          gh release view "$tag" --json url,assets,isPrerelease
