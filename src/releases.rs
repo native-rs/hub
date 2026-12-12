@@ -43,6 +43,10 @@ impl Target {
         Ok(match (self.repo()?, self.channel) {
             ("path", Stable) => format!("Path-Setup-{v}.exe"),
             ("path", Rebuilt | Legacy) => format!("Path-Rebuilt-Preview-Setup-{v}.exe"),
+            ("run", Preview) => format!("Run-Preview-Setup-{v}-x64.exe"),
+            ("pack", Preview) => format!("Pack-Preview-Setup-{v}-x64.exe"),
+            ("srez", Preview) => format!("Srez-Preview-Setup-{v}-x64.exe"),
+            ("clip", Preview) => format!("Clip-Preview-Setup-{v}-x64.exe"),
             ("flow", Preview) => format!("Flow-Preview-Setup-{v}-x64.exe"),
             ("flow", Stable) => format!("Flow-Setup-{v}-x64.exe"),
             ("pack", Stable) => format!("Pack-Setup-{v}-x64.exe"),
@@ -482,6 +486,25 @@ mod tests {
             Err(STOP)
         ));
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn preview_clients_use_their_own_exact_installer_names() {
+        let index: Value = serde_json::from_str(include_str!("../packages.json")).unwrap();
+        for app in ["flow", "srez", "run", "pack", "clip"] {
+            let mut t = Target {
+                id: format!("native.{app}"),
+                version: "0.0.0".into(),
+                channel: Channel::Preview,
+            };
+            let v = index[&t.id]["version"].as_str().unwrap();
+            let expected = index[&t.id]["file"].as_str().unwrap();
+            assert_eq!(t.name(v).unwrap(), expected);
+            let r = release(&t, v, b"example");
+            assert!(pick(&t, vec![r.clone()]).unwrap().is_some());
+            t.channel = Channel::Stable;
+            assert_ne!(t.name(v).unwrap(), expected);
+            assert!(pick(&t, vec![r]).is_err());
+        }
     }
     #[test]
     fn distinguish_global_errors_from_one_private_repo() {
