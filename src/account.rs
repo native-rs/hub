@@ -1,4 +1,4 @@
-//! Only Hub's own GitHub credential is read. No secret crosses the WebView boundary.
+//! Only Hub's own GitHub credential is read. No secret crosses the UI boundary.
 use std::ptr::{null, null_mut};
 use windows_sys::{
     Win32::{

@@ -121,10 +121,12 @@ impl Online {
         let mut targets = vec![];
         let mut issues = Issues::new();
         for app in c.list() {
-            if matches!(
-                app.id.as_str(),
-                "native.hub" | "native.ctrl" | "native.shift"
-            ) {
+            if native_contracts::runtime::component(&app.id).is_none()
+                || matches!(
+                    app.id.as_str(),
+                    "native.hub" | "native.ctrl" | "native.shift"
+                )
+            {
                 continue;
             }
             if let Some(t) = versions::target(c, &app.id) {

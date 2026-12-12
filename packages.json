@@ -1,38 +1,56 @@
 {
   "native.path": {
-    "version": "0.3.1",
-    "file": "Path-Preview-Setup-0.3.1-x64.exe",
-    "size": 10187977,
-    "sha256": "3788bc92616ef4e13ee91e37bc3144a05b6fd391e2420d8a406e4d87c7aadf63"
+    "version": "0.3.5",
+    "file": "Path-Preview-Setup-0.3.5-x64.exe",
+    "size": 34195543,
+    "sha256": "3324bc6c32e1ed01b64391b317d330071df7f018ea5172dc487206e01f08e9e4"
   },
   "native.flow": {
-    "version": "0.2.2",
-    "file": "Flow-Preview-Setup-0.2.2-x64.exe",
-    "size": 1346002,
-    "sha256": "ca53ef7c5832658c154107a511a4b9d2d9b67f6fd1f9675ffcd915458b93faf6"
+    "version": "0.3.0",
+    "file": "Flow-Preview-Setup-0.3.0-x64.exe",
+    "size": 30439951,
+    "sha256": "6705c34e9a945d13e179f87c5be1fd2a2373bf78ad3542db2147951afa5194c5"
   },
   "native.run": {
-    "version": "0.1.0",
-    "file": "Run-Setup-0.1.0-x64.exe",
-    "size": 2443273,
-    "sha256": "cc3c6ddcafb102ca8537661888f9173154fcbca4bc5705faea46c859cf585228"
+    "version": "0.2.0",
+    "file": "Run-Preview-Setup-0.2.0-x64.exe",
+    "size": 29985042,
+    "sha256": "f1175b841e39b190cdc14f0158a590db3af989a3b16ec1cdf8cc7917ecf9bcad"
   },
   "native.srez": {
-    "version": "0.1.14",
-    "file": "SrezSetup-0.1.14-x64.exe",
-    "size": 17619456,
-    "sha256": "d4ce44dea161af1f33186aff7c1e8a421e7ab6228b34c386a01bf5a5e148e8b1"
+    "version": "0.1.16",
+    "file": "Srez-Preview-Setup-0.1.16-x64.exe",
+    "size": 23455296,
+    "sha256": "0a843ed17d41797c6177e449371ba99a460e560ce60e55f8698ee74b651ede9e"
   },
   "native.clip": {
-    "version": "0.7.0",
-    "file": "Clip-Setup-0.7.0.exe",
-    "size": 2975086,
-    "sha256": "2f349c12196c3376136c0939c647241bba99b8f1c17e2d8eb4c81a8ea9eab282"
+    "version": "0.9.0",
+    "file": "Clip-Preview-Setup-0.9.0-x64.exe",
+    "size": 31048398,
+    "sha256": "0e17b4e4f32586889966184384ec19163ca3b64cee514cab87f7520c60605379"
   },
   "native.pack": {
-    "version": "0.1.2",
-    "file": "Pack-Setup-0.1.2-x64.exe",
-    "size": 6349032,
-    "sha256": "4dcfa0ffb48451c272b3949e9fb89719c0092be7dbd16ef6988f259110ad8bc7"
+    "version": "0.3.0",
+    "file": "Pack-Preview-Setup-0.3.0-x64.exe",
+    "size": 33441023,
+    "sha256": "874c2f6b6743429a5610eca64f7614d3dbbb495757aadbe6c3832d6bb8f1b2d0"
+  },
+  "native.peek": {
+    "version": "0.1.0",
+    "file": "Peek-Preview-Setup-0.1.0-x64.exe",
+    "size": 30373275,
+    "sha256": "0c5257314b6b1232ab668d181dc83adf105684cf66aafce03feae0e72fb1b15c"
+  },
+  "native.find": {
+    "version": "0.1.0",
+    "file": "Find-Preview-Setup-0.1.0-x64.exe",
+    "size": 30335799,
+    "sha256": "ca747ada18f1465f2e7bc3e8b9a20cfdf85ef0487f4f9c52ef7a22df8d2e6901"
+  },
+  "native.disk": {
+    "version": "0.1.0",
+    "file": "Disk-Preview-Setup-0.1.0-x64.exe",
+    "size": 30374211,
+    "sha256": "0f75375efa308827229b2e7a589d9663d9f3e73c0776822e3cc021c535b4de07"
   }
 }

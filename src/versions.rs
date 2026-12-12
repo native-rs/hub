@@ -99,11 +99,14 @@ pub fn version(app: &Installation) -> Option<String> {
             "native.Path.Preview.Local",
         ],
         "native.flow" => &["native.Flow", "native.Flow.Preview"],
-        "native.pack" => &["native.Pack"],
-        "native.run" => &["native.Run"],
+        "native.pack" => &["native.Pack", "native.Pack.Preview"],
+        "native.run" => &["native.Run", "native.Run.Preview"],
         "native.hub" => &["native.Hub", "native.Hub.Preview"],
-        "native.clip" => &["Buffer.Clipboard"],
-        "native.srez" => return file_version(&app.executable),
+        "native.clip" => &["Buffer.Clipboard", "native.Clip.Preview"],
+        "native.srez" => {
+            return installed_version(&app.executable, "native.Srez.Preview")
+                .or_else(|| file_version(&app.executable));
+        }
         _ => return None,
     };
     ids.iter()
@@ -134,8 +137,8 @@ pub fn target(
                 Rebuilt
             }
             "native.path" if installed_version(&app.executable, "native.Path").is_none() => Legacy,
-            "native.flow"
-                if installed_version(&app.executable, "native.Flow.Preview").is_some() =>
+            _ if preview_key(id)
+                .is_some_and(|key| installed_version(&app.executable, key).is_some()) =>
             {
                 Preview
             }
@@ -149,6 +152,17 @@ pub fn target(
         version,
         channel,
     })
+}
+
+fn preview_key(id: &str) -> Option<&'static str> {
+    match id {
+        "native.run" => Some("native.Run.Preview"),
+        "native.pack" => Some("native.Pack.Preview"),
+        "native.srez" => Some("native.Srez.Preview"),
+        "native.clip" => Some("native.Clip.Preview"),
+        "native.flow" => Some("native.Flow.Preview"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
