@@ -1,0 +1,571 @@
+//! GitHub is the release authority. Never use a URL or hash supplied by the UI.
+use crate::packages::number;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+use zeroize::Zeroizing;
+
+pub type Result<T> = std::result::Result<T, &'static str>;
+pub const STOP: &str = "Загрузка отменена";
+const OFFLINE: &str = "Нет соединения с GitHub";
+const UNVERIFIED: &str = "Нет проверяемого пакета для этой версии";
+const MAX_META: u64 = 4 * 1024 * 1024;
+const MAX_SIZE: u64 = 512 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Channel {
+    Stable,
+    Preview,
+    Rebuilt,
+    Legacy,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Target {
+    pub id: String,
+    pub version: String,
+    pub channel: Channel,
+}
+impl Target {
+    pub fn repo(&self) -> Result<&str> {
+        match self.id.as_str() {
+            "native.path" | "native.flow" | "native.pack" | "native.srez" | "native.clip"
+            | "native.run" | "native.hub" => Ok(&self.id[7..]),
+            _ => Err("Неизвестный компонент"),
+        }
+    }
+    fn name(&self, v: &str) -> Result<String> {
+        use Channel::*;
+        Ok(match (self.repo()?, self.channel) {
+            ("path", Stable) => format!("Path-Setup-{v}.exe"),
+            ("path", Rebuilt | Legacy) => format!("Path-Rebuilt-Preview-Setup-{v}.exe"),
+            ("run", Preview) => format!("Run-Preview-Setup-{v}-x64.exe"),
+            ("pack", Preview) => format!("Pack-Preview-Setup-{v}-x64.exe"),
+            ("srez", Preview) => format!("Srez-Preview-Setup-{v}-x64.exe"),
+            ("clip", Preview) => format!("Clip-Preview-Setup-{v}-x64.exe"),
+            ("flow", Preview) => format!("Flow-Preview-Setup-{v}-x64.exe"),
+            ("flow", Stable) => format!("Flow-Setup-{v}-x64.exe"),
+            ("pack", Stable) => format!("Pack-Setup-{v}-x64.exe"),
+            ("clip", Stable) => format!("Clip-Setup-{v}.exe"),
+            ("srez", Stable) => format!("SrezSetup-{v}-x64.exe"),
+            ("run", Stable) => format!("Run-Setup-{v}-x64.exe"),
+            ("hub", Stable) => format!("Hub-Setup-{v}-x64.exe"),
+            ("hub", Preview) => format!("Hub-Preview-Setup-{v}-x64.exe"),
+            _ => return Err(UNVERIFIED),
+        })
+    }
+}
+#[derive(Deserialize)]
+struct Release {
+    draft: bool,
+    prerelease: bool,
+    tag_name: String,
+    assets: Vec<Asset>,
+}
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    id: u64,
+    state: String,
+    size: u64,
+    digest: Option<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Offer {
+    #[serde(skip)]
+    pub target: Target,
+    #[serde(skip)]
+    asset: u64,
+    pub version: String,
+    pub size: u64,
+    pub migration: bool,
+    #[serde(skip)]
+    pub sha256: String,
+    #[serde(skip)]
+    pub name: String,
+}
+fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
+    let installed = number(&t.version).ok_or("Неизвестная версия")?;
+    let mut raw = vec![];
+    source
+        .take(MAX_META + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| OFFLINE)?;
+    if raw.len() as u64 > MAX_META {
+        return Err("Слишком большой ответ GitHub");
+    }
+    let releases: Vec<Release> =
+        serde_json::from_slice(&raw).map_err(|_| "Неверный ответ GitHub")?;
+    let mut compatible = false;
+    let mut best = None;
+    let mut highest = installed;
+    let mut incomplete = false;
+    for r in releases {
+        if r.draft || (r.prerelease && t.channel == Channel::Stable) {
+            continue;
+        }
+        let Some(v) = r.tag_name.strip_prefix('v') else {
+            continue;
+        };
+        let Some(parts) = number(v) else { continue };
+        let name = t.name(v)?;
+        let mut assets = r.assets.into_iter().filter(|a| a.name == name);
+        let Some(a) = assets.next() else { continue };
+        compatible = true;
+        if parts <= highest {
+            continue;
+        }
+        highest = parts;
+        best = None;
+        incomplete = true;
+        if assets.next().is_some()
+            || a.id == 0
+            || a.state != "uploaded"
+            || !(1..=MAX_SIZE).contains(&a.size)
+        {
+            continue;
+        }
+        let Some(digest) = a
+            .digest
+            .as_deref()
+            .and_then(|s| s.strip_prefix("sha256:"))
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            continue;
+        };
+        best = Some(Offer {
+            target: t.clone(),
+            version: v.into(),
+            asset: a.id,
+            size: a.size,
+            sha256: digest.to_ascii_lowercase(),
+            name,
+            migration: t.channel == Channel::Legacy,
+        });
+        incomplete = false;
+    }
+    if incomplete {
+        return Err(UNVERIFIED);
+    }
+    if !compatible {
+        return Err("Нет выпусков для этого канала");
+    }
+    Ok(best)
+}
+
+fn allowed_redirect(s: &str) -> bool {
+    let Ok(uri) = s.parse::<ureq::http::Uri>() else {
+        return false;
+    };
+    uri.scheme_str() == Some("https")
+        && matches!(
+            uri.authority().map(|a| a.as_str()),
+            Some(
+                "release-assets.githubusercontent.com"
+                    | "objects.githubusercontent.com"
+                    | "github-releases.githubusercontent.com"
+            )
+        )
+}
+pub fn blocks_remaining_checks(message: &str) -> bool {
+    matches!(
+        message,
+        OFFLINE | "Проверь токен GitHub" | "Лимит GitHub. Повтори позже"
+    )
+}
+pub struct Client {
+    token: Option<Zeroizing<String>>,
+}
+impl Client {
+    pub fn new(token: Option<Zeroizing<String>>) -> Self {
+        Self { token }
+    }
+    fn request(&self, t: &Target, asset: Option<u64>) -> Result<impl Read> {
+        let endpoint = format!(
+            "https://api.github.com/repos/native-rs/{}/releases",
+            t.repo()?
+        );
+        let (url, accept, limit) = match asset {
+            Some(id) => (
+                format!("{endpoint}/assets/{id}"),
+                "application/octet-stream",
+                300,
+            ),
+            None => (
+                format!("{endpoint}?per_page=30"),
+                "application/vnd.github+json",
+                16,
+            ),
+        };
+        let proxy = std::env::var("HTTPS_PROXY")
+            .or_else(|_| std::env::var("https_proxy"))
+            .ok()
+            .and_then(|url| ureq::Proxy::new(&url).ok())
+            .or_else(ureq::Proxy::try_from_env);
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(proxy)
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .https_only(true)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(limit)))
+            .timeout_connect(Some(Duration::from_secs(8)))
+            .timeout_per_read(Some(Duration::from_secs(12)))
+            .build()
+            .into();
+        let mut req = agent
+            .get(&url)
+            .header("User-Agent", "native-hub")
+            .header("Accept", accept);
+        if let Some(token) = self.token.as_deref() {
+            let mut auth = ureq::http::HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| "Проверь доступ GitHub")?;
+            auth.set_sensitive(true);
+            req = req.header("Authorization", auth);
+        }
+        let mut reply = req.call().map_err(|_| OFFLINE)?;
+        if asset.is_some() && reply.status().is_redirection() {
+            let location = reply
+                .headers()
+                .get("location")
+                .and_then(|h| h.to_str().ok())
+                .filter(|s| allowed_redirect(s))
+                .ok_or("Неподдерживаемый адрес загрузки")?;
+            // Fresh request: credentials are never forwarded to the download host.
+            reply = agent
+                .get(location)
+                .header("User-Agent", "native-hub")
+                .call()
+                .map_err(|_| OFFLINE)?;
+        }
+        match reply.status().as_u16() {
+            200 => Ok(reply.into_body().into_reader()),
+            401 => Err("Проверь токен GitHub"),
+            429 => Err("Лимит GitHub. Повтори позже"),
+            403 if reply
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0") =>
+            {
+                Err("Лимит GitHub. Повтори позже")
+            }
+            403 | 404 => Err("Нет доступа к выпуску"),
+            _ => Err("GitHub не вернул данные"),
+        }
+    }
+    pub fn check(&self, t: &Target) -> Result<Option<Offer>> {
+        select(t, self.request(t, None)?)
+    }
+    pub fn download(
+        &self,
+        o: &Offer,
+        dir: &Path,
+        cancel: &AtomicBool,
+        progress: impl FnMut(u8),
+    ) -> Result<Ready> {
+        let stream = self.request(&o.target, Some(o.asset))?;
+        stage(o, stream, dir, cancel, progress)
+    }
+}
+
+pub struct Ready {
+    pub offer: Offer,
+    pub dir: tempfile::TempDir,
+}
+fn stage(
+    o: &Offer,
+    mut reader: impl Read,
+    dir: &Path,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u8),
+) -> Result<Ready> {
+    let disk = "Не удалось записать файл";
+    let tmp = tempfile::Builder::new()
+        .prefix("native-hub-")
+        .tempdir_in(dir)
+        .map_err(|_| disk)?;
+    let mut out = std::fs::File::create_new(tmp.path().join(&o.name)).map_err(|_| disk)?;
+    let mut hash = Sha256::new();
+    let mut n = 0u64;
+    let mut last = 0;
+    let mut buf = [0u8; 65536];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(STOP);
+        }
+        let count = reader.read(&mut buf).map_err(|_| "Загрузка прервалась")?;
+        if count == 0 {
+            break;
+        }
+        n += count as u64;
+        if n > o.size {
+            return Err("Неверный размер пакета");
+        }
+        out.write_all(&buf[..count]).map_err(|_| disk)?;
+        hash.update(&buf[..count]);
+        let percent = ((n * 100 / o.size).min(99)) as u8;
+        if percent != last {
+            progress(percent);
+            last = percent;
+        }
+    }
+    if n != o.size || format!("{:x}", hash.finalize()) != o.sha256 {
+        return Err("Ошибка проверки размера или SHA-256");
+    }
+    out.sync_all().map_err(|_| disk)?;
+    drop(out);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(STOP);
+    }
+    Ok(Ready {
+        offer: o.clone(),
+        dir: tmp,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    fn path(channel: Channel) -> Target {
+        Target {
+            id: "native.path".into(),
+            version: "0.3.1".into(),
+            channel,
+        }
+    }
+    fn release(t: &Target, v: &str, data: &[u8]) -> Value {
+        json!({"tag_name":format!("v{v}"),"draft":false,"prerelease":false,"assets":[{
+            "id":123,"name":t.name(v).unwrap(),"state":"uploaded","size":data.len(),
+            "digest":format!("sha256:{:x}",Sha256::digest(data))
+        }]})
+    }
+    fn pick(t: &Target, rows: Vec<Value>) -> Result<Option<Offer>> {
+        select(t, serde_json::to_vec(&rows).unwrap().as_slice())
+    }
+    #[test]
+    fn rebuilt_path_uses_its_own_channel() {
+        let t = path(Channel::Legacy);
+        let mut r = release(&t, "0.3.52", b"data");
+        r["prerelease"] = json!(true);
+        let best = pick(&t, vec![release(&t, "0.3.9", b"x"), r.clone()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(best.name, "Path-Rebuilt-Preview-Setup-0.3.52.exe");
+        assert!(best.migration);
+        assert!(
+            !pick(&path(Channel::Rebuilt), vec![r.clone()])
+                .unwrap()
+                .unwrap()
+                .migration
+        );
+        assert!(pick(&path(Channel::Stable), vec![r.clone()]).is_err());
+        r["draft"] = json!(true);
+        assert!(pick(&t, vec![r]).is_err());
+        assert!(
+            pick(&t, vec![release(&t, "0.3.1", b"old")])
+                .unwrap()
+                .is_none()
+        );
+    }
+    #[test]
+    fn stable_does_not_take_a_prerelease() {
+        let t = path(Channel::Stable);
+        let mut pre = release(&t, "0.3.98", b"x");
+        pre["prerelease"] = json!(true);
+        let found = pick(
+            &t,
+            vec![pre, release(&t, "0.3.12", b"a"), release(&t, "0.3.8", b"b")],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.version, "0.3.12");
+        for bad in [
+            "0.3.+3",
+            "01.0.0",
+            "1.2.3-beta",
+            "1.2.3.4",
+            "../1.0.0",
+            "1.0",
+        ] {
+            assert!(number(bad).is_none());
+        }
+    }
+    #[test]
+    fn full_asset_identity_is_required() {
+        let t = path(Channel::Rebuilt);
+        for (field, val) in [
+            ("digest", Value::Null),
+            ("digest", json!("sha256:00")),
+            ("name", json!("Path.exe")),
+            ("id", json!(0)),
+            ("size", json!(MAX_SIZE + 1)),
+            ("state", json!("new")),
+        ] {
+            let mut r = release(&t, "1.0.0", b"data");
+            r["assets"][0][field] = val;
+            assert!(pick(&t, vec![r]).is_err(), "{field}");
+        }
+        let mut duplicate = release(&t, "1.0.0", b"x");
+        let cloned = duplicate["assets"][0].clone();
+        duplicate["assets"].as_array_mut().unwrap().push(cloned);
+        assert!(pick(&t, vec![duplicate]).is_err());
+        assert!(select(&t, std::io::repeat(0)).is_err());
+        let mut t = t;
+        t.id = "native.shift".into();
+        assert!(t.repo().is_err());
+    }
+    #[test]
+    fn redirects_are_exact_and_https_only() {
+        assert!(allowed_redirect(
+            "https://release-assets.githubusercontent.com/a?a=b"
+        ));
+        for url in [
+            "http://objects.githubusercontent.com/x",
+            "https://objects.githubusercontent.com.example.org",
+            "https://user@release-assets.githubusercontent.com/test",
+            "https://release-assets.githubusercontent.com:8888",
+            "file:///tmp/x",
+            "/relative",
+        ] {
+            assert!(!allowed_redirect(url))
+        }
+    }
+    #[test]
+    fn download_is_staged_and_reverified() {
+        let t = path(Channel::Rebuilt);
+        let tmp = tempfile::tempdir().unwrap();
+        let data = vec![42u8; 180000];
+        let o = pick(&t, vec![release(&t, "0.3.52", &data)])
+            .unwrap()
+            .unwrap();
+        let mut seen = vec![];
+        let ready = stage(
+            &o,
+            data.as_slice(),
+            tmp.path(),
+            &AtomicBool::new(false),
+            |p| seen.push(p),
+        )
+        .unwrap();
+        assert!(seen.is_sorted() && seen.len() >= 2);
+        let f = ready.dir.path().join(&ready.offer.name);
+        assert!(crate::packages::check_file(&f, o.size, &o.sha256).is_ok());
+        std::fs::write(&f, vec![43u8; data.len()]).unwrap();
+        assert!(crate::packages::check_file(&f, o.size, &o.sha256).is_err());
+        drop(ready);
+        assert!(!f.exists());
+        for corrupt in [
+            vec![0; data.len()],
+            vec![42; data.len() - 1],
+            vec![42; data.len() + 1],
+        ] {
+            assert!(
+                stage(
+                    &o,
+                    corrupt.as_slice(),
+                    tmp.path(),
+                    &AtomicBool::new(false),
+                    |_| {}
+                )
+                .is_err()
+            );
+        }
+        let cancel = AtomicBool::new(false);
+        assert!(matches!(
+            stage(&o, data.as_slice(), tmp.path(), &cancel, |_| cancel
+                .store(true, Ordering::Relaxed)),
+            Err(STOP)
+        ));
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn preview_clients_use_their_own_exact_installer_names() {
+        let index: Value = serde_json::from_str(include_str!("../packages.json")).unwrap();
+        for app in ["flow", "srez", "run", "pack", "clip"] {
+            let mut t = Target {
+                id: format!("native.{app}"),
+                version: "0.0.0".into(),
+                channel: Channel::Preview,
+            };
+            let v = index[&t.id]["version"].as_str().unwrap();
+            let expected = index[&t.id]["file"].as_str().unwrap();
+            assert_eq!(t.name(v).unwrap(), expected);
+            let r = release(&t, v, b"example");
+            assert!(pick(&t, vec![r.clone()]).unwrap().is_some());
+            t.channel = Channel::Stable;
+            assert_ne!(t.name(v).unwrap(), expected);
+            assert!(pick(&t, vec![r]).is_err());
+        }
+    }
+    #[test]
+    fn distinguish_global_errors_from_one_private_repo() {
+        assert!(blocks_remaining_checks(OFFLINE));
+        assert!(!blocks_remaining_checks("Нет доступа к выпуску"));
+        assert!(!blocks_remaining_checks(UNVERIFIED));
+    }
+    #[test]
+    #[ignore = "requires dist/packages"]
+    fn verify_bundle_staging() {
+        let index: Value = serde_json::from_str(include_str!("../packages.json")).unwrap();
+        let package = &index["native.flow"];
+        let t = Target {
+            id: "native.flow".into(),
+            version: "0.0.0".into(),
+            channel: Channel::Preview,
+        };
+        let version = package["version"].as_str().unwrap();
+        let mut r = release(&t, version, b"");
+        r["assets"][0]["size"] = package["size"].clone();
+        r["assets"][0]["digest"] = json!(format!("sha256:{}", package["sha256"].as_str().unwrap()));
+        let o = pick(&t, vec![r]).unwrap().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let file = std::fs::File::open(Path::new("dist/packages").join(&o.name)).unwrap();
+        let staged = stage(&o, file, tmp.path(), &AtomicBool::new(false), |_| {}).unwrap();
+        let path = staged.dir.path().join(&o.name);
+        assert!(crate::packages::check_file(&path, o.size, &o.sha256).is_ok());
+        drop(staged);
+        assert!(!path.exists());
+    }
+    #[test]
+    fn unrecognised_component_never_uses_network() {
+        let t = Target {
+            id: "other".into(),
+            version: "0.0.0".into(),
+            channel: Channel::Preview,
+        };
+        let client = Client::new(None);
+        assert!(client.check(&t).is_err());
+        let o = Offer {
+            target: t,
+            asset: 0,
+            size: 0,
+            version: "1".into(),
+            migration: false,
+            name: "".into(),
+            sha256: String::new(),
+        };
+        assert!(
+            client
+                .download(&o, Path::new("."), &AtomicBool::new(false), |_| {})
+                .is_err()
+        );
+    }
+    #[test]
+    #[ignore = "uses the GitHub API without credentials"]
+    fn probe_release_endpoint() {
+        let client = Client::new(None);
+        match client.check(&path(Channel::Rebuilt)) {
+            Err(OFFLINE) => panic!("GitHub unreachable"),
+            result => println!("GitHub response: {result:?}"),
+        }
+    }
+}
