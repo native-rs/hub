@@ -26,6 +26,8 @@ const FIRST_APP: usize = 100;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
+/// The icon is really there: without it a hidden window could not be brought back.
+static SHOWN: AtomicBool = AtomicBool::new(false);
 static OWNER: AtomicIsize = AtomicIsize::new(0);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 static RESTARTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -37,7 +39,7 @@ thread_local! {
 
 /// Whether closing the window should hide it instead of ending Hub.
 pub fn keeps_running() -> bool {
-    ON.load(Ordering::Relaxed) && !QUITTING.load(Ordering::Relaxed)
+    SHOWN.load(Ordering::Relaxed) && !QUITTING.load(Ordering::Relaxed)
 }
 
 /// Ends Hub even while the icon is on (the menu's "Выход", and Hub updating itself).
@@ -156,6 +158,7 @@ fn add(hwnd: HWND) {
         let mut slot = i.borrow_mut();
         *slot = None;
         *slot = TrayIcon::create(hwnd as isize, &config).ok();
+        SHOWN.store(slot.is_some(), Ordering::Relaxed);
     });
 }
 
@@ -217,6 +220,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, id: u32, wparam: WPARAM, lparam: 
         },
         STOP => {
             ICON.with(|i| *i.borrow_mut() = None);
+            SHOWN.store(false, Ordering::Relaxed);
             unsafe {
                 DestroyWindow(hwnd);
                 PostQuitMessage(0);
