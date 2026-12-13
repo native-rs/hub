@@ -168,6 +168,7 @@ fn main() {
         .is_some_and(|s| s == "--native-remove-startup")
     {
         control::remove_own_startup();
+        tray::end_hidden_hub();
         return;
     }
     if std::env::args_os()

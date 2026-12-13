@@ -20,6 +20,8 @@ use windows_sys::{
 
 const CALLBACK: u32 = WM_APP + 1;
 const STOP: u32 = WM_APP + 2;
+const LEAVE: u32 = WM_APP + 3;
+const CLASS: *const u16 = w!("native.hub.tray");
 const OPEN: usize = 1;
 const QUIT: usize = 2;
 const FIRST_APP: usize = 100;
@@ -80,6 +82,19 @@ pub fn remove() {
     }
 }
 
+/// Run from the uninstaller's helper process: a Hub hidden behind its icon has no window to close,
+/// so it is asked to end and given a moment to release its executable.
+pub fn end_hidden_hub() {
+    for _ in 0..30 {
+        let owner = unsafe { FindWindowW(CLASS, null()) };
+        if owner.is_null() {
+            return;
+        }
+        unsafe { PostMessageW(owner, LEAVE, 0, 0) };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 pub fn set(on: bool, main: isize, send: &SyncSender<Command>) {
     if ON.swap(on, Ordering::AcqRel) == on {
         return;
@@ -93,7 +108,7 @@ pub fn set(on: bool, main: isize, send: &SyncSender<Command>) {
     MAIN.store(main, Ordering::Relaxed);
     *SEND.lock().unwrap() = Some(send.clone());
     std::thread::spawn(|| unsafe {
-        let class = w!("native.hub.tray");
+        let class = CLASS;
         let instance = GetModuleHandleW(null());
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.lpfnWndProc = Some(wnd_proc);
@@ -219,6 +234,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, id: u32, wparam: WPARAM, lparam: 
             WM_RBUTTONUP => menu(hwnd),
             _ => {}
         },
+        LEAVE => quit(MAIN.load(Ordering::Relaxed)),
         STOP => {
             ICON.with(|i| *i.borrow_mut() = None);
             SHOWN.store(false, Ordering::Relaxed);
