@@ -52,6 +52,8 @@ enum Command {
         version: String,
     },
     #[cfg(windows)]
+    UpdateAll,
+    #[cfg(windows)]
     CancelDownload,
     #[cfg(windows)]
     Apply {
@@ -105,6 +107,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         | Command::Tray { .. }
         | Command::Download { .. }
         | Command::CancelDownload
+        | Command::UpdateAll
         | Command::Apply { .. }
         | Command::Preferences { .. } => {
             return Err(io::ErrorKind::InvalidInput.into());

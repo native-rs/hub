@@ -173,13 +173,23 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             true
                         }
+                        Ok(Command::UpdateAll) => {
+                            status = if active.is_none() {
+                                online.start_all()
+                            } else {
+                                "Сначала заверши установку"
+                            };
+                            true
+                        }
                         Ok(Command::CancelDownload) => {
                             online.cancel();
                             true
                         }
                         Ok(Command::Apply { id, version }) => {
-                            if active.is_none() {
-                                match online.launch(&catalog, &id, &version) {
+                            if online.queued() {
+                                status = "Сначала заверши текущее действие"
+                            } else if active.is_none() {
+                                match online.launch(&catalog, &id, &version, false) {
                                     Ok(child) => {
                                         if id == ID {
                                             crate::tray::quit(target as isize);
@@ -207,19 +217,40 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         match child.try_wait() {
                             Ok(None) => {}
                             result => {
-                                status = if result.is_ok_and(|s| s.is_some_and(|x| x.success())) {
-                                    "Мастер завершил работу"
-                                } else {
-                                    "Установка отменена или прервана"
-                                };
+                                let ok = result.is_ok_and(|s| s.is_some_and(|x| x.success()));
+                                if !online.queued() {
+                                    status = if ok {
+                                        "Мастер завершил работу"
+                                    } else {
+                                        "Установка отменена или прервана"
+                                    };
+                                }
                                 active = None;
-                                online.finished();
+                                online.installed(ok);
                                 refresh = true;
                             }
                         }
                     }
                     if online.poll(&catalog) {
                         refresh = true
+                    }
+                    if active.is_none() {
+                        if online.queued() {
+                            refresh = true;
+                        }
+                        if let Some(started) = online.step(&catalog) {
+                            active = Some(started);
+                        }
+                        if let Some((done, total)) = online.outcome() {
+                            status = if done == total {
+                                "Все обновления установлены"
+                            } else if done == 0 {
+                                "Обновления не установлены"
+                            } else {
+                                "Часть обновлений не установлена"
+                            };
+                            refresh = true;
+                        }
                     }
                     if preferences.automatic && active.is_none() && online.due() {
                         online.check(&catalog);
@@ -607,11 +638,18 @@ impl Desktop {
         let s = &self.data["online"];
         let auto = self.data["preferences"]["automatic"] == true;
         let checking = s["checking"] == true;
+        let queue: Vec<String> = s["queue"].as_array().into_iter().flatten().map(text).collect();
+        let queued = !queue.is_empty();
         let busy = !s["downloading"].is_null() || !s["ready"].is_null()
-            || !self.data["installing"].is_null();
+            || !self.data["installing"].is_null() || queued;
         let count = update_count(&self.data);
+        let batch = s["offers"].as_object().into_iter().flatten()
+            .filter(|(id, o)| *id != ID && o["fresh"] != true && o["migration"] != true).count();
         let errors = s["issues"].as_object().is_some_and(|o| !o.is_empty());
-        let summary = if checking {
+        let summary = if queued {
+            let total = s["total"].as_u64().unwrap_or_default() as usize;
+            format!("Обновляем {} из {total}   ·   {}", total + 1 - queue.len().min(total), self.display_name(&queue[0]))
+        } else if checking {
             "Проверяем версии на GitHub…".to_string()
         } else if count > 0 {
             format!("Доступно обновлений · {count}")
@@ -623,9 +661,14 @@ impl Desktop {
             "Hub и приложения каталога".to_string()
         };
         let mut row = self.item().py(px(14.)).child(self.theme.icon(Icon::Download))
-            .child(self.labels(summary, "GitHub и комплект Hub"));
-        if !checking && !busy {
-            row = row.child(self.button("check", "Проверить", true, json!({"cmd":"check_updates"}), cx));
+            .child(self.labels(summary, if queued { "Без мастеров установки, по одному" } else { "Актуальные выпуски на GitHub" }));
+        if queued {
+            row = row.child(self.button("stop-all", "Остановить", false, json!({"cmd":"cancel_download"}), cx));
+        } else if !checking && !busy {
+            if batch > 0 {
+                row = row.child(self.button("update-all", "Обновить всё", true, json!({"cmd":"update_all"}), cx));
+            }
+            row = row.child(self.button("check", "Проверить", batch == 0, json!({"cmd":"check_updates"}), cx));
         }
         let mut pane = div().child(row).child(
             self.item().py(px(12.))
@@ -671,7 +714,13 @@ impl Desktop {
                     } else {
                         format!("{}   ·   {}", self.display_name(id), text(version))
                     },
-                    if ready {
+                    if self.data["installing"] == *id {
+                        "Установка…".into()
+                    } else if let Some(reason) = s["failures"][id.as_str()].as_str() {
+                        format!("Не обновлено: {reason}")
+                    } else if queued && queue.contains(id) && !downloading {
+                        "В очереди".into()
+                    } else if ready {
                         "SHA-256 проверен".into()
                     } else if downloading {
                         format!("Загрузка   {} %", s["percent"])
@@ -692,10 +741,10 @@ impl Desktop {
                     json!({"cmd":"download","id":id,"version":version}),
                 )
             };
-            if !busy || ready || downloading {
+            if !queued && (!busy || ready || downloading) {
                 row = row.child(self.button(format!("offer-{id}"), label, true, cmd, cx));
             }
-            if ready {
+            if ready && !queued {
                 row = row.child(self.button(format!("cancel-{id}"), "Отменить", false, json!({"cmd":"cancel_download"}), cx));
             }
             pane = pane.child(row);
@@ -775,12 +824,14 @@ impl Desktop {
         }
         let can_install = self.page != "links" && self.data["installing"].is_null()
             && self.data["online"]["downloading"].is_null()
-            && self.data["online"]["ready"].is_null();
+            && self.data["online"]["ready"].is_null()
+            && self.data["online"]["queue"].as_array().is_none_or(|q| q.is_empty());
         if can_install && remote.is_object() {
             ops = ops.child(self.button(format!("get-{id}"),
                 if installed { "Обновить" } else { "Загрузить" }, true,
                 json!({"ui":"download","id":id,"version":remote["version"]}), cx));
         } else if self.page != "links" && remote.is_object() && self.data["installing"].is_null()
+            && self.data["online"]["queue"].as_array().is_none_or(|q| q.is_empty())
             && self.data["online"]["ready"] == id {
             // The download started here, so finish it here instead of on the Updates page.
             ops = ops.child(self.button(format!("apply-{id}"),
