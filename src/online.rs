@@ -343,6 +343,9 @@ impl Online {
         let path = ready.dir.path().join(&o.name);
         let _guard = packages::check_file(&path, o.size, &o.sha256)
             .map_err(|_| "Файл изменён. Загрузи его заново.")?;
+        if quiet && !closes_application(&path) && c.find(id).is_some_and(|app| in_use(&app.executable)) {
+            return Err("Закрой приложение и повтори обновление");
+        }
         let mut installer = Command::new(path);
         if quiet {
             installer.args(QUIET);
@@ -371,6 +374,19 @@ const QUIET: [&str; 7] = [
     "/RESTARTAPPLICATIONS",
     "/S",
 ];
+/// The native. installer closes the running application and starts it again. The NSIS ones before it
+/// skip a program file that is in use without a word and still record the new version.
+fn closes_application(installer: &std::path::Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut end = [0; 8];
+    std::fs::File::open(installer)
+        .and_then(|mut f| f.seek(SeekFrom::End(-8)).and_then(|_| f.read_exact(&mut end)))
+        .is_ok_and(|_| &end == b"NATIVE\x01\0")
+}
+/// Windows refuses write access to the file of a running program.
+fn in_use(executable: &std::path::Path) -> bool {
+    executable.is_file() && std::fs::OpenOptions::new().write(true).open(executable).is_err()
+}
 fn batchable(id: &str, o: &Offer) -> bool {
     id != "native.hub" && !o.fresh && !o.migration
 }
