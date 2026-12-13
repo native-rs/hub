@@ -85,8 +85,9 @@ pub fn remove() {
 /// Run from the uninstaller's helper process: a Hub hidden behind its icon has no window to close,
 /// so it is asked to end and given a moment to release its executable.
 pub fn end_hidden_hub() {
+    let own = own_path();
     for _ in 0..30 {
-        let owner = unsafe { FindWindowW(CLASS, null()) };
+        let owner = unsafe { FindWindowW(CLASS, own.as_ptr()) };
         if owner.is_null() {
             return;
         }
@@ -120,7 +121,7 @@ pub fn set(on: bool, main: isize, send: &SyncSender<Command>) {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class,
-            null(),
+            own_path().as_ptr(),
             WS_POPUP,
             0,
             0,
@@ -176,6 +177,12 @@ fn add(hwnd: HWND) {
         *slot = TrayIcon::create(hwnd as isize, &config).ok();
         SHOWN.store(slot.is_some(), Ordering::Relaxed);
     });
+}
+
+/// The icon's window is titled with its executable, so that removing one copy of Hub (stable or
+/// Preview) does not end the other one.
+fn own_path() -> Vec<u16> {
+    wide(&std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 fn wide(s: &str) -> Vec<u16> {
