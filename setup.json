@@ -1,0 +1,13 @@
+{
+  "id": "native.hub",
+  "name": "Hub",
+  "version": "0.0.0",
+  "summary": "Каталог приложений native.",
+  "exe": "Hub.exe",
+  "dir": "native\\Hub Preview",
+  "arp": "native.Hub.Preview_is1",
+  "display": "Hub Preview",
+  "register": ["--native-register"],
+  "unregister": ["--native-remove-startup"],
+  "obsolete": ["WebView2Loader.dll"]
+}

@@ -74,7 +74,7 @@ Hub проверяет первые 100 выпусков GitHub Releases в ка
 
 [Обычная сборка Windows](https://github.com/native-rs/hub/actions/workflows/windows.yml) использует Inno Setup 6 и не включает установщики других проектов.
 
-Для установщика Preview на Linux нужны Rust с целью `x86_64-pc-windows-gnu`, MinGW-w64 и NSIS 3. Запусти `bash scripts/build-preview.sh`.
+Установщик Preview собирается на Windows общим `native-setup` из [SDK](https://github.com/native-rs/sdk) по манифесту `setup.json`.
 
 ```sh
 cargo test --locked
