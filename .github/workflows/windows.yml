@@ -6,6 +6,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
 jobs:
   desktop:
     runs-on: windows-latest
@@ -110,23 +112,61 @@ jobs:
             details.png
             updates.png
             restored.png
+      - name: Get the native. installer
+        id: setup-tool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/native-setup.exe
+          key: native-setup-${{ env.NATIVE_SETUP_REV }}
+      - if: steps.setup-tool.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/native-rs/sdk --rev $env:NATIVE_SETUP_REV native-setup --locked
       - name: Package native. Preview
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           if (!$version) { throw 'No Cargo package version' }
-          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path $compiler)) {
-            choco install nsis -y --no-progress
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $stage = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
+          Copy-Item target/release/Hub.exe "$stage/Hub.exe"
+          Copy-Item vendor/native-desktop/LICENSE "$stage/gpui-apache.txt"
+          $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
+          $manifest.version = $version
+          $file = "$env:RUNNER_TEMP/setup.json"
+          [IO.File]::WriteAllText($file, ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+          New-Item dist -ItemType Directory -Force | Out-Null
+          $asset = "$pwd/dist/Hub-Preview-Setup-$version-x64.exe"
+          native-setup pack --manifest $file --payload $stage --out $asset | Out-Host
+          if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty installer' }
+      - name: Install, update and remove Hub Preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Wait([string]$File) {
+            $p = Start-Process $File -ArgumentList '/silent' -PassThru
+            $null = $p.Handle
+            if (!$p.WaitForExit(120000)) { $p.Kill(); throw "$File did not finish" }
+            if ($p.ExitCode) { throw "$File exited with $($p.ExitCode)" }
           }
-          & $compiler /V2 /INPUTCHARSET UTF8 "/DPROGRAM=target\release" "/DPREVIEW_VERSION=$version" setup-preview.nsi
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $asset = Get-Item "dist/Hub-Preview-Setup-$version-x64.exe"
-          if (!$asset.Length) { throw 'Empty installer' }
+          $setup = (Get-Item dist/Hub-Preview-Setup-*-x64.exe).FullName
+          $dir = "$env:LOCALAPPDATA\Programs\native\Hub Preview"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub.Preview_is1'
+          Invoke-Wait $setup
+          if (!(Test-Path "$dir\Hub.exe") -or !(Get-ItemProperty $key).DisplayVersion) { throw 'installation failed' }
+          Set-Content "$dir\user.txt" keep
+          # Update over a running Hub: setup closes it and starts it again.
+          $running = Start-Process "$dir\Hub.exe" -PassThru
+          Start-Sleep -Seconds 5
+          Invoke-Wait $setup
+          if (!$running.WaitForExit(1000)) { throw 'The running Hub was not closed' }
+          Start-Sleep -Seconds 3
+          $again = Get-Process Hub -ErrorAction SilentlyContinue
+          if (!$again) { throw 'Hub was not started again after the update' }
+          $again | Stop-Process -Force
+          Start-Sleep -Seconds 1
+          Invoke-Wait "$dir\Uninstall.exe"
+          for ($i = 0; $i -lt 50 -and (Test-Path "$dir\Uninstall.exe"); $i++) { Start-Sleep -Milliseconds 200 }
+          if ((Test-Path "$dir\Hub.exe") -or (Test-Path $key) -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
       - uses: actions/upload-artifact@v5
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: preview-setup
           path: dist/Hub-Preview-Setup-*-x64.exe
