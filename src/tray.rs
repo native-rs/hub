@@ -145,7 +145,8 @@ fn add(hwnd: HWND) {
             IMAGE_ICON,
             GetSystemMetrics(SM_CXSMICON),
             GetSystemMetrics(SM_CYSMICON),
-            0,
+            // Shared: Windows owns the handle, so adding the icon again leaks nothing.
+            LR_SHARED,
         )
     };
     let config = TrayConfig {
