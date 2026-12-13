@@ -6,7 +6,7 @@ use crate::{
 use native_contracts::runtime::Catalog;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
     process::{Child, Command},
     sync::{
@@ -39,6 +39,11 @@ pub struct Online {
     cancel: Arc<AtomicBool>,
     ready: Option<Ready>,
     installing: Option<Ready>,
+    /// "Обновить всё": what is still to be installed, the one in work first.
+    queue: VecDeque<String>,
+    total: usize,
+    done: usize,
+    failures: Issues,
 }
 impl Online {
     pub fn new(folder: PathBuf) -> Self {
@@ -84,18 +89,101 @@ impl Online {
             cancel: Arc::new(AtomicBool::new(false)),
             ready: None,
             installing: None,
+            queue: VecDeque::new(),
+            total: 0,
+            done: 0,
+            failures: Issues::new(),
         }
     }
     pub fn state(&self) -> Value {
         json!({"checking":self.checking,"checked":self.checked,
             "offers":self.offers,"issues":self.issues,"error":self.failed,"downloading":self.downloading,
-            "percent":self.percent,"ready":self.ready.as_ref().map(|r|&r.offer.target.id)})
+            "percent":self.percent,"ready":self.ready.as_ref().map(|r|&r.offer.target.id),
+            "queue":self.queue,"total":self.total,"failures":self.failures})
     }
     pub fn busy(&self) -> bool {
-        self.checking || self.downloading.is_some()
+        self.checking || self.downloading.is_some() || self.queued()
+    }
+    pub fn queued(&self) -> bool {
+        !self.queue.is_empty()
+    }
+    /// "Обновить всё": every installed application with a newer release, one after another and without a
+    /// wizard. Hub updates itself apart (it has to close), and a move from an old installer or a first
+    /// install stays a deliberate click.
+    pub fn start_all(&mut self) -> &'static str {
+        if self.pending() {
+            return "Сначала заверши текущее действие";
+        }
+        self.queue = self
+            .offers
+            .iter()
+            .filter(|(id, o)| batchable(id, o))
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.total = self.queue.len();
+        self.done = 0;
+        self.failures.clear();
+        self.failed = None;
+        if self.queue.is_empty() {
+            return "Нет обновлений для установки";
+        }
+        ""
+    }
+    /// Moves the queue on while nothing is being installed: starts the next download, or the installer of
+    /// what has just been downloaded.
+    pub fn step(&mut self, c: &Catalog) -> Option<(String, Child)> {
+        while let Some(id) = self.queue.front().cloned() {
+            if self.checking || self.downloading.is_some() {
+                return None;
+            }
+            if let Some(version) = self.ready.as_ref().map(|r| r.offer.version.clone()) {
+                match self.launch(c, &id, &version, true) {
+                    Ok(child) => return Some((id, child)),
+                    Err(e) => self.fail(e),
+                }
+                continue;
+            }
+            let Some(version) = self.offers.get(&id).map(|o| o.version.clone()) else {
+                // Updated or removed meanwhile.
+                self.queue.pop_front();
+                continue;
+            };
+            match self.fetch(c, &id, &version) {
+                "" => return None,
+                e => self.fail(e),
+            }
+        }
+        None
+    }
+    fn fail(&mut self, reason: &'static str) {
+        if let Some(id) = self.queue.pop_front() {
+            self.failures.insert(id, reason);
+        }
+        self.ready = None;
+    }
+    /// The installer of the queue's first application has ended.
+    pub fn installed(&mut self, ok: bool) {
+        self.installing = None;
+        match self.queue.pop_front() {
+            Some(_) if ok => self.done += 1,
+            Some(id) => {
+                self.failures.insert(id, "Установка не завершилась");
+            }
+            None => {}
+        }
+    }
+    /// How "Обновить всё" ended, once: (installed, asked for).
+    pub fn outcome(&mut self) -> Option<(usize, usize)> {
+        if self.total == 0 || self.queued() {
+            return None;
+        }
+        Some((self.done, std::mem::take(&mut self.total)))
     }
     pub fn pending(&self) -> bool {
         self.busy() || self.ready.is_some()
+    }
+    fn occupied(&self) -> bool {
+        self.checking || self.downloading.is_some() || self.ready.is_some()
     }
     pub fn due(&self) -> bool {
         !self.pending() && Instant::now() >= self.next
@@ -106,6 +194,7 @@ impl Online {
         }
         self.offers.clear();
         self.issues.clear();
+        self.failures.clear();
         self.checked = None;
         self.next = Instant::now() + Duration::from_secs(6 * 3600);
         let mut targets = vec![];
@@ -150,7 +239,13 @@ impl Online {
         ""
     }
     pub fn download(&mut self, c: &Catalog, id: &str, version: &str) -> &'static str {
-        if self.pending() {
+        if self.queued() {
+            return "Сначала заверши текущее действие";
+        }
+        self.fetch(c, id, version)
+    }
+    fn fetch(&mut self, c: &Catalog, id: &str, version: &str) -> &'static str {
+        if self.occupied() {
             return "Сначала заверши текущее действие";
         }
         let Some(o) = self
@@ -181,6 +276,10 @@ impl Online {
     }
     pub fn cancel(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        // An installer already running finishes; nothing after it starts.
+        self.queue.truncate(usize::from(self.installing.is_some()));
+        // Stopped by hand: no summary of the batch afterwards.
+        self.total = 0;
         self.ready = None;
         self.failed = None;
     }
@@ -209,6 +308,7 @@ impl Online {
                                 self.invalidate(c);
                             }
                             Err(STOP) => {}
+                            Err(e) if self.queued() => self.fail(e),
                             Err(e) => self.failed = Some(e),
                         }
                     }
@@ -223,11 +323,15 @@ impl Online {
         if let Some(r) = &self.ready
             && !self.offers.contains_key(&r.offer.target.id)
         {
-            self.ready = None;
-            self.failed = Some("Установка изменилась. Проверь обновления заново.")
+            if self.queued() {
+                self.fail("Установка изменилась");
+            } else {
+                self.ready = None;
+                self.failed = Some("Установка изменилась. Проверь обновления заново.")
+            }
         }
     }
-    pub fn launch(&mut self, c: &Catalog, id: &str, version: &str) -> Result<Child> {
+    pub fn launch(&mut self, c: &Catalog, id: &str, version: &str, quiet: bool) -> Result<Child> {
         let ready = self.ready.take().ok_or("Сначала загрузи обновление")?;
         let o = &ready.offer;
         if id != o.target.id
@@ -239,7 +343,14 @@ impl Online {
         let path = ready.dir.path().join(&o.name);
         let _guard = packages::check_file(&path, o.size, &o.sha256)
             .map_err(|_| "Файл изменён. Загрузи его заново.")?;
-        let child = Command::new(path)
+        if quiet && !closes_application(&path) && c.find(id).is_some_and(|app| in_use(&app.executable)) {
+            return Err("Закрой приложение и повтори обновление");
+        }
+        let mut installer = Command::new(path);
+        if quiet {
+            installer.args(QUIET);
+        }
+        let child = installer
             .current_dir(ready.dir.path())
             .spawn()
             .map_err(|_| "Не удалось открыть мастер установки")?;
@@ -251,7 +362,31 @@ impl Online {
         }
         Ok(child)
     }
-    pub fn finished(&mut self) {
-        self.installing = None;
-    }
+}
+/// No wizard, whichever installer the release carries: the native. one reads `/silent`, the Inno Setup
+/// ones before it `/VERYSILENT` and the rest, the NSIS ones `/S`; each ignores what it does not know.
+const QUIET: [&str; 7] = [
+    "/silent",
+    "/VERYSILENT",
+    "/SUPPRESSMSGBOXES",
+    "/NORESTART",
+    "/CLOSEAPPLICATIONS",
+    "/RESTARTAPPLICATIONS",
+    "/S",
+];
+/// The native. installer closes the running application and starts it again. The NSIS ones before it
+/// skip a program file that is in use without a word and still record the new version.
+fn closes_application(installer: &std::path::Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut end = [0; 8];
+    std::fs::File::open(installer)
+        .and_then(|mut f| f.seek(SeekFrom::End(-8)).and_then(|_| f.read_exact(&mut end)))
+        .is_ok_and(|_| &end == b"NATIVE\x01\0")
+}
+/// Windows refuses write access to the file of a running program.
+fn in_use(executable: &std::path::Path) -> bool {
+    executable.is_file() && std::fs::OpenOptions::new().write(true).open(executable).is_err()
+}
+fn batchable(id: &str, o: &Offer) -> bool {
+    id != "native.hub" && !o.fresh && !o.migration
 }
