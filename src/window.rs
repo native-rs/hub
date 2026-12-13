@@ -24,15 +24,8 @@ impl Default for Preferences {
 }
 
 fn update_count(data: &Value) -> usize {
-    let offers = &data["online"]["offers"];
-    let remote = offers.as_object().into_iter().flatten()
-        .filter(|(_, o)| o["fresh"] != true).count();
-    let local = data["packages"].as_object().into_iter().flatten()
-        .filter(|(id, pkg)| {
-            let key = id.as_str();
-            pkg["usable"] == true && data["versions"][key].is_string() && !offers[key].is_object()
-        }).count();
-    remote + local
+    data["online"]["offers"].as_object().into_iter().flatten()
+        .filter(|(_, o)| o["fresh"] != true).count()
 }
 
 fn fit_window(width: f32, height: f32) -> (f32, f32) {
@@ -189,30 +182,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             true
                         }
-                        Ok(Command::Install { id }) => {
-                            if active.is_some() || online.transferring() {
-                                status = "Заверши текущую установку";
-                            } else {
-                                match packages::start(&catalog, &id) {
-                                    Ok(child) => active = Some((id, child)),
-                                    Err(e) => {
-                                        status = match e.kind() {
-                                            io::ErrorKind::AlreadyExists => {
-                                                "Обновление не подходит для установленной версии."
-                                            }
-                                            io::ErrorKind::InvalidData => {
-                                                "Файл изменён. Распакуй комплект заново."
-                                            }
-                                            io::ErrorKind::NotFound => {
-                                                "Установщик отсутствует в комплекте."
-                                            }
-                                            _ => "Не удалось запустить установщик.",
-                                        }
-                                    }
-                                }
-                            }
-                            true
-                        }
                         Ok(Command::Refresh) => true,
                         Ok(cmd) => {
                             status = perform(&catalog, cmd).unwrap_or_else(|e| {
@@ -299,9 +268,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .map(|v| (&app.id, v))
                         })
                         .collect();
-                    let packages = packages::inventory(apps, &versions);
                     previous = current;
-                    let payload = serde_json::json!({"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"packages":packages,"installing":active.as_ref().map(|(id,_)|id)});
+                    let payload = serde_json::json!({"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;
                     }
@@ -702,20 +670,17 @@ impl Desktop {
         let a = &p["app"];
         let installed = a.is_object();
         let enabled = a["enabled"] == true;
-        let pkg = &self.data["packages"][&id];
         let remote = &self.data["online"]["offers"][&id];
         let version = if installed {
             &self.data["versions"][&id]
         } else if remote.is_object() {
             &remote["version"]
-        } else if pkg["available"] == true {
-            &pkg["version"]
         } else {
             &Value::Null
         };
         let badge = if installed {
             if enabled { "Установлено" } else { "Связь отключена" }
-        } else if remote.is_object() || pkg["available"] == true {
+        } else if remote.is_object() {
             "Preview"
         } else if p["planned"] == true {
             "В планах"
@@ -775,23 +740,17 @@ impl Desktop {
             ops = ops.child(self.button(format!("get-{id}"),
                 if installed { "Обновить" } else { "Загрузить" }, true,
                 json!({"ui":"download","id":id,"version":remote["version"]}), cx));
-        } else if can_install && pkg["usable"] == true {
-            ops = ops.child(self.button(
-                format!("install-{id}"),
-                if installed {
-                    "Обновить"
-                } else {
-                    "Установить"
-                },
-                installed,
-                json!({"ui":"ask","action":{"cmd":"install","id":id}}),
-                cx,
-            ))
+        } else if self.page != "links" && remote.is_object() && self.data["installing"].is_null()
+            && self.data["online"]["ready"] == id {
+            // The download started here, so finish it here instead of on the Updates page.
+            ops = ops.child(self.button(format!("apply-{id}"),
+                if installed { "Обновить" } else { "Установить" }, true,
+                json!({"ui":"ask","migration":remote["migration"],"action":{"cmd":"apply","id":id,"version":remote["version"]}}), cx));
         }
         let note = if self.data["installing"] == id {
             "Идёт установка".into()
-        } else if self.page == "updates" && pkg["usable"] == true && installed {
-            format!("{} → {}", text(version), text(&pkg["version"]))
+        } else if self.data["online"]["downloading"] == id {
+            format!("Загрузка   {} %", self.data["online"]["percent"])
         } else {
             if version.is_string() { format!("{badge}  {}", text(version)) } else { badge.into() }
         };
@@ -834,25 +793,19 @@ impl Desktop {
         let installed = a.is_object() || id == ID;
         let enabled = a["enabled"] == true;
         let name = self.display_name(id);
-        let pkg = &self.data["packages"][id];
         let offer = &self.data["online"]["offers"][id];
         let version = if asking && confirm["version"].is_string() {
             text(&confirm["version"])
-        } else if asking {
-            text(&pkg["version"])
         } else if installed {
             text(&self.data["versions"][id])
         } else if offer.is_object() {
             text(&offer["version"])
-        } else if pkg["available"] == true {
-            text(&pkg["version"])
         } else { String::new() };
         let heading = if asking {
             if installed { format!("Обновить {name}?") } else { format!("Установить {name}?") }
         } else { name };
         let subtitle = if version.is_empty() { text(&p["help"]) }
             else if asking && confirm["cmd"] == "apply" { format!("Версия {version}  ·  SHA-256 проверен") }
-            else if asking { format!("Версия {version}  ·  Из комплекта Hub") }
             else { format!("{}  ·  {version}", text(&p["help"])) };
         let message = if !asking {
             text(&p["about"])
@@ -934,9 +887,6 @@ impl Desktop {
         } else if offer.is_object() && self.data["online"]["ready"].is_null() && self.data["online"]["downloading"].is_null() {
             actions = actions.child(self.button("download-selected", "Загрузить", true,
                 json!({"ui":"download","id":id,"version":offer["version"]}), cx));
-        } else if pkg["usable"] == true && self.data["installing"].is_null() {
-            actions = actions.child(self.button("install-selected", if installed { "Обновить" } else { "Установить" },
-                true, json!({"ui":"ask","action":{"cmd":"install","id":id}}), cx));
         } else if enabled {
             actions = actions.child(self.button("open-selected", "Открыть", true, json!({"cmd":"open","id":id}), cx));
         }
@@ -1049,9 +999,7 @@ impl Desktop {
                 if matches!(self.page.as_str(), "links" | "installed") && !p["app"].is_object() {
                     continue;
                 }
-                if self.page == "updates" && (!p["app"].is_object()
-                    || self.data["packages"][&id]["usable"] != true
-                    || self.data["online"]["offers"][&id].is_object()) {
+                if self.page == "updates" {
                     continue;
                 }
                 let hay = format!(
@@ -1127,20 +1075,12 @@ impl Desktop {
 mod tests {
     use super::*;
     #[test]
-    fn count_local_and_remote_updates_once_and_ignore_new_installs() {
-        let mut data = json!({
-            "versions":{"native.clip":"0.9.0"},
-            "packages":{"native.clip":{"usable":true},"native.pack":{"usable":true}},
-            "online":{"offers":{"native.pack":{"fresh":true}}}
-        });
-        assert_eq!(update_count(&data), 1);
+    fn count_updates_and_ignore_new_installs() {
+        let mut data = json!({"online":{"offers":{"native.pack":{"fresh":true}}}});
+        assert_eq!(update_count(&data), 0);
         data["online"]["offers"]["native.clip"] = json!({"fresh":false});
-        assert_eq!(update_count(&data), 1);
         data["online"]["offers"]["native.hub"] = json!({"fresh":false});
         assert_eq!(update_count(&data), 2);
-        data["packages"]["native.clip"]["usable"] = json!(false);
-        data["online"]["offers"] = json!({});
-        assert_eq!(update_count(&data), 0);
     }
     #[test]
     fn fits_small_work_areas_and_preserves_a_readable_grid() {

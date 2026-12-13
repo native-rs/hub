@@ -26,13 +26,6 @@ jobs:
       - name: Verify the public Hub feed and anonymous installer download
         run: cargo test --locked probe_release_endpoint -- --ignored --nocapture
       - run: cargo build --release --locked
-      - name: Resolve current public Preview installers and embed the final index
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: |
-          python scripts/resolve-preview.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --release --locked
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install, discover, launch and remove
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -47,9 +40,6 @@ jobs:
           cargo test --locked hub_setup_version -- --ignored
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Set-Content -Path "$dir\user.txt" -Value keep
-          if (Test-Path 'dist/packages') {
-            Copy-Item dist/packages "$dir/packages" -Recurse
-          }
           $app = Start-Process "$dir\Hub.exe" -PassThru
           try {
             Start-Sleep 8
@@ -94,12 +84,6 @@ jobs:
             Save-HubView 'details'
             $shell.SendKeys('{ESC}')
             Start-Sleep -Milliseconds 450
-            if (Test-Path 'dist/packages') {
-              Invoke-HubClick 360 156
-              Save-HubView 'confirm'
-              $shell.SendKeys('{ESC}')
-              Start-Sleep -Milliseconds 450
-            }
             Save-HubView 'restored'
             $shell.SendKeys('^4')
             Save-HubView 'updates'
@@ -124,11 +108,9 @@ jobs:
           path: |
             desktop.png
             details.png
-            confirm.png
             updates.png
             restored.png
       - name: Package native. Preview
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -139,22 +121,15 @@ jobs:
             choco install nsis -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          cargo test --locked verify_bundle -- --ignored
+          & $compiler /V2 /INPUTCHARSET UTF8 "/DPROGRAM=target\release" "/DPREVIEW_VERSION=$version" setup-preview.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $compiler /V2 "/DPROGRAM=target\release" "/DPREVIEW_VERSION=$version" setup-preview.nsi
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Move-Item "dist/Hub-Preview-Setup-$version-x64.exe" dist/packages/
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item packages.json dist/packages/
-          $asset = Get-Item "dist/packages/Hub-Preview-Setup-$version-x64.exe"
+          $asset = Get-Item "dist/Hub-Preview-Setup-$version-x64.exe"
           if (!$asset.Length) { throw 'Empty installer' }
       - uses: actions/upload-artifact@v5
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: preview-setup
-          path: |
-            dist/packages/Hub-Preview-Setup-*-x64.exe
-            dist/packages/packages.json
+          path: dist/Hub-Preview-Setup-*-x64.exe
           if-no-files-found: error
 
   preview:
@@ -197,6 +172,6 @@ jobs:
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
           fi
-          gh release create "$tag" "$asset" "$asset.sha256" packages.json --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Hub $version Preview" --notes "Windows 11 x64. Публичные обновления без входа. Установщик $asset, SHA-256 и список приложений в packages.json."
+          gh release create "$tag" "$asset" "$asset.sha256" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Hub $version Preview" --notes "Windows 11 x64. Публичные обновления без входа. Установщик $asset и SHA-256. Приложения Hub загружает из их актуальных выпусков."
           gh release view "$tag" --json url,assets,isPrerelease
