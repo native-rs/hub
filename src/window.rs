@@ -14,12 +14,15 @@ struct Preferences {
     alphabetical: bool,
     #[serde(default = "automatic_checks")]
     automatic: bool,
+    /// The one shared icon of native. in the notification area; off unless the user asks for it.
+    #[serde(default)]
+    tray: bool,
 }
 fn automatic_checks() -> bool { true }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { list: false, alphabetical: false, automatic: true }
+        Self { list: false, alphabetical: false, automatic: true, tray: false }
     }
 }
 
@@ -77,6 +80,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |target| {
             let (send, events) = mpsc::sync_channel::<Command>(32);
             let (publish, updates) = async_channel::bounded::<Value>(8);
+            let tray_send = send.clone();
             std::thread::spawn(move || {
                 let mut previous = None;
                 let mut active: Option<(String, std::process::Child)> = None;
@@ -88,6 +92,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .filter(|v| v.len() < 512)
                     .and_then(|v| serde_json::from_slice::<Preferences>(&v).ok())
                     .unwrap_or_default();
+                crate::tray::set(preferences.tray, target as isize, &tray_send);
                 let mut online = online::Online::new(prefs_path.with_file_name("updates"));
                 let mut core = control::Control::default();
                 core.sync(&catalog);
@@ -127,13 +132,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
                             true
                         }
-                        Ok(cmd @ (Command::Preferences { .. } | Command::AutoCheck { .. })) => {
+                        Ok(cmd @ (Command::Preferences { .. }
+                        | Command::AutoCheck { .. }
+                        | Command::Tray { .. })) => {
                             match cmd {
                                 Command::Preferences { list, alphabetical } => {
                                     preferences.list = list;
                                     preferences.alphabetical = alphabetical
                                 }
                                 Command::AutoCheck { enabled } => preferences.automatic = enabled,
+                                Command::Tray { enabled } => {
+                                    preferences.tray = enabled;
+                                    crate::tray::set(enabled, target as isize, &tray_send);
+                                }
                                 _ => unreachable!(),
                             }
                             if std::fs::create_dir_all(prefs_path.parent().unwrap())
@@ -171,9 +182,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 match online.launch(&catalog, &id, &version) {
                                     Ok(child) => {
                                         if id == ID {
-                                            unsafe {
-                                                PostMessageW(target as HWND, WM_CLOSE, 0, 0);
-                                            }
+                                            crate::tray::quit(target as isize);
                                         }
                                         active = Some((id, child));
                                     }
@@ -269,6 +278,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         })
                         .collect();
                     previous = current;
+                    crate::tray::apps(
+                        apps.iter()
+                            .filter(|app| app.id != ID && app.enabled)
+                            .map(|app| (app.id.clone(), app.name.clone()))
+                            .collect(),
+                    );
                     let payload = serde_json::json!({"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;
@@ -348,7 +363,19 @@ fn core(change: Value) -> Value {
 }
 use super::catalog::products;
 impl Desktop {
-    pub(crate) fn receive(&mut self, update: Value, _: &mut Window, _: &mut Context<Self>) {
+    pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
+        if self.local["closing"].is_null() {
+            self.local["closing"] = true.into();
+            let hwnd = self.hwnd as isize;
+            w.on_window_should_close(cx, move |_, _| {
+                if crate::tray::keeps_running() {
+                    crate::tray::hide(hwnd);
+                    return false;
+                }
+                crate::tray::remove();
+                true
+            });
+        }
         if let Some(f) = update.get("flowOnly") {
             self.data["flow"] = f.clone();
             return;
@@ -484,9 +511,22 @@ impl Desktop {
                         }))),
             );
         }
+        let tray = self.data["preferences"]["tray"] == true;
+        list = list.child(
+            self.item()
+                .child(self.labels(
+                    "Значок native. в области уведомлений",
+                    "Один значок на все приложения. Hub остаётся в фоне после закрытия окна",
+                ))
+                .child(self.theme.toggle_switch(tray, Default::default()).id("tray").cursor_pointer()
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.act(json!({"cmd":"tray","enabled":!tray}), w, cx);
+                        cx.notify();
+                    }))),
+        );
         list = list.child(self.item().child(self.labels(
             "Запуск при входе и горячие клавиши",
-            "Ctrl + Alt + клавиша работает, пока открыт Hub",
+            "Ctrl + Alt + клавиша работает, пока запущен Hub",
         )));
         let hub = json!({"name":"Hub","id":ID});
         for p in std::iter::once(&hub).chain(
@@ -1093,6 +1133,7 @@ mod tests {
     fn public_checks_work_without_a_login_and_respect_opt_out() {
         assert!(Preferences::default().automatic);
         let p: Preferences = serde_json::from_str(r#"{"list":false,"alphabetical":true,"automatic":false}"#).unwrap();
+        assert!(!p.tray && !Preferences::default().tray);
         assert!(!p.automatic);
         let online = online::Online::new(std::env::temp_dir().join("hub-update-tests"));
         assert!(online.due());
