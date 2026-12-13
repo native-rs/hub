@@ -19,6 +19,8 @@ mod online;
 mod packages;
 #[cfg(any(windows, test))]
 mod releases;
+#[cfg(windows)]
+mod tray;
 
 const ID: &str = "native.hub";
 #[derive(Deserialize)]
@@ -38,6 +40,10 @@ enum Command {
     CheckUpdates,
     #[cfg(windows)]
     AutoCheck {
+        enabled: bool,
+    },
+    #[cfg(windows)]
+    Tray {
         enabled: bool,
     },
     #[cfg(windows)]
@@ -96,6 +102,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         Command::Core { .. }
         | Command::CheckUpdates
         | Command::AutoCheck { .. }
+        | Command::Tray { .. }
         | Command::Download { .. }
         | Command::CancelDownload
         | Command::Apply { .. }
@@ -161,6 +168,7 @@ fn main() {
         .is_some_and(|s| s == "--native-remove-startup")
     {
         control::remove_own_startup();
+        tray::end_hidden_hub();
         return;
     }
     if std::env::args_os()
