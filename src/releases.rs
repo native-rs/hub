@@ -521,15 +521,18 @@ mod tests {
     }
     #[test]
     fn preview_clients_use_their_own_exact_installer_names() {
-        let index: Value = serde_json::from_str(include_str!("../packages.json")).unwrap();
-        for app in ["flow", "srez", "run", "pack", "clip"] {
+        for (app, v, expected) in [
+            ("flow", "0.3.0", "Flow-Preview-Setup-0.3.0-x64.exe"),
+            ("srez", "0.1.16", "Srez-Preview-Setup-0.1.16-x64.exe"),
+            ("run", "0.2.0", "Run-Preview-Setup-0.2.0-x64.exe"),
+            ("pack", "0.3.0", "Pack-Preview-Setup-0.3.0-x64.exe"),
+            ("clip", "0.9.1", "Clip-Preview-Setup-0.9.1-x64.exe"),
+        ] {
             let mut t = Target {
                 id: format!("native.{app}"),
                 version: "0.0.0".into(),
                 channel: Channel::Preview,
             };
-            let v = index[&t.id]["version"].as_str().unwrap();
-            let expected = index[&t.id]["file"].as_str().unwrap();
             assert_eq!(t.name(v).unwrap(), expected);
             let r = release(&t, v, b"example");
             assert!(pick(&t, vec![r.clone()]).unwrap().is_some());
@@ -543,29 +546,6 @@ mod tests {
         assert!(blocks_remaining_checks(OFFLINE));
         assert!(!blocks_remaining_checks("Выпуск недоступен на GitHub"));
         assert!(!blocks_remaining_checks(UNVERIFIED));
-    }
-    #[test]
-    #[ignore = "requires dist/packages"]
-    fn verify_bundle_staging() {
-        let index: Value = serde_json::from_str(include_str!("../packages.json")).unwrap();
-        let package = &index["native.flow"];
-        let t = Target {
-            id: "native.flow".into(),
-            version: "0.0.0".into(),
-            channel: Channel::Preview,
-        };
-        let version = package["version"].as_str().unwrap();
-        let mut r = release(&t, version, b"");
-        r["assets"][0]["size"] = package["size"].clone();
-        r["assets"][0]["digest"] = json!(format!("sha256:{}", package["sha256"].as_str().unwrap()));
-        let o = pick(&t, vec![r]).unwrap().unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let file = std::fs::File::open(Path::new("dist/packages").join(&o.name)).unwrap();
-        let staged = stage(&o, file, tmp.path(), &AtomicBool::new(false), |_| {}).unwrap();
-        let path = staged.dir.path().join(&o.name);
-        assert!(crate::packages::check_file(&path, o.size, &o.sha256).is_ok());
-        drop(staged);
-        assert!(!path.exists());
     }
     #[test]
     fn unrecognised_component_never_uses_network() {

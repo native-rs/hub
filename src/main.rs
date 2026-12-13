@@ -52,10 +52,6 @@ enum Command {
         id: String,
         version: String,
     },
-    #[cfg(windows)]
-    Install {
-        id: String,
-    },
     InstalledApps,
     Open {
         id: String,
@@ -103,7 +99,6 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         | Command::Download { .. }
         | Command::CancelDownload
         | Command::Apply { .. }
-        | Command::Install { .. }
         | Command::Preferences { .. } => {
             return Err(io::ErrorKind::InvalidInput.into());
         }

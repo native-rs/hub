@@ -94,9 +94,6 @@ impl Online {
     pub fn busy(&self) -> bool {
         self.checking || self.downloading.is_some()
     }
-    pub fn transferring(&self) -> bool {
-        self.downloading.is_some() || self.ready.is_some()
-    }
     pub fn pending(&self) -> bool {
         self.busy() || self.ready.is_some()
     }
@@ -194,10 +191,7 @@ impl Online {
             match event {
                 Event::Progress(p) => self.percent = p,
                 Event::Checked(mut offers, issues) => {
-                    offers.retain(|id, o| {
-                        versions::target(c, id).as_ref() == Some(&o.target)
-                            && !packages::prefer_local(c, id, &o.version)
-                    });
+                    offers.retain(|id, o| versions::target(c, id).as_ref() == Some(&o.target));
                     self.offers = offers;
                     self.issues = issues;
                     self.checking = false;
