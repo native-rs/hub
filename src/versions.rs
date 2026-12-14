@@ -11,13 +11,13 @@ fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
 }
 
-fn read(key: &[u16], field: &str) -> Option<String> {
+fn read_in(hive: HKEY, key: &[u16], field: &str) -> Option<String> {
     let mut buffer = vec![0u16; 32768];
     let mut len = (buffer.len() * 2) as u32;
     // The buffer has room for len bytes, and both inputs end in NUL.
     if unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            hive,
             key.as_ptr(),
             wide(OsStr::new(field)).as_ptr(),
             RRF_RT_REG_SZ,
@@ -33,16 +33,24 @@ fn read(key: &[u16], field: &str) -> Option<String> {
     String::from_utf16(units.strip_suffix(&[0])?).ok()
 }
 
-fn installed_version(exe: &Path, id: &str) -> Option<String> {
-    let parent = exe.parent()?;
+fn read(key: &[u16], field: &str) -> Option<String> {
+    read_in(HKEY_CURRENT_USER, key, field)
+}
+
+fn uninstall_key(id: &str) -> Vec<u16> {
     let suffix = if id == "native.Path.Preview.Local" {
         ""
     } else {
         "_is1"
     };
-    let key = wide(OsStr::new(&format!(
+    wide(OsStr::new(&format!(
         r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}{suffix}"
-    )));
+    )))
+}
+
+fn installed_version(exe: &Path, id: &str) -> Option<String> {
+    let parent = exe.parent()?;
+    let key = uninstall_key(id);
     let dir = read(&key, "InstallLocation")?;
     let location = Path::new(&dir);
     let matches = if id == "native.Path.Rebuilt.Preview" {
@@ -132,10 +140,12 @@ pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, Vec<String
         .find(|id| installed_version(&app.executable, id).is_some())
     else {
         // Srez before Preview was a Windows Installer package: Windows removes it by its code.
-        let code = (app.id == "native.srez").then(|| package(parent)).flatten()?;
+        // Per-machine (HKLM) packages need /qb so Windows can show the UAC prompt instead of failing silently.
+        let (code, per_machine) = (app.id == "native.srez").then(|| package(parent)).flatten()?;
         let system = std::env::var_os("SystemRoot")?;
         let program = Path::new(&system).join("System32").join("msiexec.exe");
-        return Some((program, texts(&["/x", &code, "/qn", "/norestart"])));
+        let ui = if per_machine { "/qb" } else { "/qn" };
+        return Some((program, texts(&["/x", &code, ui, "/norestart"])));
     };
     // Path Rebuilt keeps its program one folder below the installation.
     let folder = if *id == "native.Path.Rebuilt.Preview" {
@@ -145,20 +155,33 @@ pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, Vec<String
     };
     let own = folder.join("Uninstall.exe");
     if own.is_file() {
-        return Some((own, texts(&["/silent"])));
+        // Both native-setup and earlier NSIS packages use Uninstall.exe. native-setup writes
+        // QuietUninstallString and closes a running program; NSIS needs /S (case-sensitive).
+        let args: &[&str] = if read(&uninstall_key(id), "QuietUninstallString").is_some() {
+            &["/silent"]
+        } else {
+            &["/S"]
+        };
+        return Some((own, texts(args)));
     }
     let inno = folder.join("unins000.exe");
     inno.is_file()
         .then(|| (inno, texts(&["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])))
 }
-/// The product code of the Windows Installer package "Srez" installed into this folder. Only a
-/// key that is a code in braces is taken, and nothing but that name is read from it.
-fn package(folder: &Path) -> Option<String> {
+/// The product code of the Windows Installer package "Srez" installed into this folder, and
+/// whether it is registered per-machine (HKLM). Only a key that is a code in braces is taken,
+/// and nothing but that name is read from it.
+fn package(folder: &Path) -> Option<(String, bool)> {
+    package_in(HKEY_CURRENT_USER, folder)
+        .map(|code| (code, false))
+        .or_else(|| package_in(HKEY_LOCAL_MACHINE, folder).map(|code| (code, true)))
+}
+fn package_in(hive: HKEY, folder: &Path) -> Option<String> {
     const ROOT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
     let mut root = null_mut();
     // The key name ends in NUL and the handle is closed below.
     if unsafe {
-        RegOpenKeyExW(HKEY_CURRENT_USER, wide(OsStr::new(ROOT)).as_ptr(), 0, KEY_READ, &mut root)
+        RegOpenKeyExW(hive, wide(OsStr::new(ROOT)).as_ptr(), 0, KEY_READ, &mut root)
     } != 0
     {
         return None;
@@ -198,9 +221,9 @@ fn package(folder: &Path) -> Option<String> {
             continue;
         }
         let key = wide(OsStr::new(&format!(r"{ROOT}\{name}")));
-        let here = read(&key, "InstallLocation")
+        let here = read_in(hive, &key, "InstallLocation")
             .is_some_and(|dir| Path::new(dir.trim_end_matches('\\')) == folder);
-        if here && read(&key, "DisplayName").as_deref() == Some("Srez") {
+        if here && read_in(hive, &key, "DisplayName").as_deref() == Some("Srez") {
             found = Some(name);
             break;
         }
@@ -215,7 +238,7 @@ pub fn former(app: &Installation) -> Option<(std::path::PathBuf, Vec<String>)> {
     if installed_version(&app.executable, key).is_some() {
         return None;
     }
-    uninstaller(app).filter(|(program, _)| !program.ends_with("Uninstall.exe"))
+    uninstaller(app).filter(|(_, arguments)| !arguments.iter().any(|a| a == "/silent"))
 }
 pub fn target(
     catalog: &native_contracts::runtime::Catalog,
