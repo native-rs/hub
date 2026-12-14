@@ -490,7 +490,8 @@ impl RenderOnce for CommandBar {
         let (open, open_at) = kept(sub_id(&self.id, "menu"), window, cx, || None::<usize>);
         let (shut, _) = kept(sub_id(&self.id, "shut"), window, cx, || false);
         let cursor = roving.cursor;
-        let mut clicks: Vec<Option<Handler<ClickEvent>>> = Vec::with_capacity(len);
+        // Each command's handler and whether it opens a menu.
+        let mut clicks: Vec<(Option<Handler<ClickEvent>>, bool)> = Vec::with_capacity(len);
         let mut left = Vec::new();
         let mut right = Vec::new();
         for (index, command) in self.commands.into_iter().chain(self.trailing).enumerate() {
@@ -535,7 +536,7 @@ impl RenderOnce for CommandBar {
             } else {
                 command.on_click.clone()
             };
-            clicks.push(click.clone());
+            clicks.push((click.clone(), command.menu.is_some()));
             let state = state.clone();
             let has_menu = command.menu.is_some();
             let mut button = painted(div().id(("command", index)), paint, &t)
@@ -626,8 +627,9 @@ impl RenderOnce for CommandBar {
                         cx.notify();
                     });
                     cx.stop_propagation();
-                } else if matches!(key, "enter" | "space" | "down")
-                    && let Some(Some(click)) = clicks.get(cursor)
+                } else if let Some((Some(click), menu)) = clicks.get(cursor)
+                    // Down opens a menu; it never runs a plain command.
+                    && (matches!(key, "enter" | "space") || (*menu && key == "down"))
                 {
                     click(&ClickEvent::default(), window, cx);
                     cx.stop_propagation();
