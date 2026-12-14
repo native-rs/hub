@@ -18,6 +18,15 @@ use windows_sys::{
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
     w,
 };
+/// True when `exe` is locked by a running process (`ERROR_SHARING_VIOLATION` = 32), not when an
+/// unelevated user simply lacks write permission to `Program Files` (`ERROR_ACCESS_DENIED` = 5).
+fn executable_in_use(exe: &std::path::Path) -> bool {
+    match std::fs::OpenOptions::new().write(true).open(exe) {
+        Ok(_) => false,
+        Err(e) => e.raw_os_error() == Some(32),
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Preferences {
     list: bool,
@@ -206,7 +215,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 // Its uninstaller does not close it, and it must not outlive
                                 // the new build.
                                 let busy = old.as_ref().is_some_and(|(.., exe)| {
-                                    std::fs::OpenOptions::new().write(true).open(exe).is_err()
+                                    executable_in_use(exe)
                                 });
                                 if busy {
                                     status = "Сначала закрой приложение, в том числе в трее"
@@ -238,9 +247,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 // A running program's file cannot be opened for writing.
                                 let busy = found.as_ref().is_some_and(|(_, arguments)| {
                                     !arguments.iter().any(|a| a == "/silent")
-                                        && executable.as_ref().is_some_and(|exe| {
-                                            std::fs::OpenOptions::new().write(true).open(exe).is_err()
-                                        })
+                                        && executable.as_ref().is_some_and(|exe| executable_in_use(exe))
                                 });
                                 match found.filter(|_| !busy).map(|(program, arguments)| {
                                     std::process::Command::new(program).args(arguments).spawn()
