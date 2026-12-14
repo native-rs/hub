@@ -104,16 +104,26 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // Earlier versions kept this choice in Core, and Path, Flow, Run, Clip and Srez
                 // followed it. Take it over once and hand those applications back to Windows.
                 let shared = core.theme();
-                if shared != Default::default()
-                    && core
-                        .change(&catalog, control::Change::Appearance { theme: Default::default() })
-                        .is_ok()
-                    && preferences.theme == Default::default()
-                {
-                    preferences.theme = shared;
-                    let _ = std::fs::create_dir_all(prefs_path.parent().unwrap()).and_then(|_| {
-                        std::fs::write(&prefs_path, serde_json::to_vec(&preferences)?)
-                    });
+                if shared != Default::default() {
+                    // Hub's copy is written first: a failed or interrupted start must not lose it.
+                    let kept = preferences.theme != Default::default() || {
+                        preferences.theme = shared;
+                        let saved = std::fs::create_dir_all(prefs_path.parent().unwrap())
+                            .and_then(|_| {
+                                std::fs::write(&prefs_path, serde_json::to_vec(&preferences)?)
+                            })
+                            .is_ok();
+                        if !saved {
+                            preferences.theme = Default::default();
+                        }
+                        saved
+                    };
+                    if kept {
+                        let _ = core.change(
+                            &catalog,
+                            control::Change::Appearance { theme: Default::default() },
+                        );
+                    }
                 }
                 let mut last_poll = std::time::Instant::now();
                 let mut last_scan = std::time::Instant::now();
