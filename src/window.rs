@@ -87,6 +87,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let mut previous = None;
                 let mut active: Option<(String, std::process::Child)> = None;
                 let mut removing: Option<std::path::PathBuf> = None;
+                // The earlier installation that the build being installed replaces.
+                let mut replacing: Option<(std::path::PathBuf, Vec<String>, std::path::PathBuf)> =
+                    None;
+                let mut replaced = false;
                 let prefs_path =
                     std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
                         .join("native/native.hub/catalog.json");
@@ -192,8 +196,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if online.queued() {
                                 status = "Сначала заверши текущее действие"
                             } else if active.is_none() {
+                                let current = subscription.current();
+                                let old = current.apps.iter().find(|app| app.id == id).and_then(
+                                    |app| {
+                                        let (program, arguments) = crate::versions::former(app)?;
+                                        Some((program, arguments, app.executable.clone()))
+                                    },
+                                );
+                                // Its uninstaller does not close it, and it must not outlive
+                                // the new build.
+                                let busy = old.as_ref().is_some_and(|(.., exe)| {
+                                    std::fs::OpenOptions::new().write(true).open(exe).is_err()
+                                });
                                 match online.launch(&catalog, &id, &version, false) {
+                                    _ if busy => {
+                                        status = "Сначала закрой приложение, в том числе в трее"
+                                    }
                                     Ok(child) => {
+                                        replacing = old;
                                         if id == ID {
                                             crate::tray::quit(target as isize);
                                         }
@@ -259,10 +279,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 let ok = result.is_ok_and(|s| s.is_some_and(|x| x.success()));
                                 if let Some(executable) = removing.take() {
                                     // Gone means gone: a program left on the disk is not removed.
-                                    status = if ok && !executable.exists() {
-                                        "Приложение удалено"
-                                    } else {
-                                        "Удаление не завершилось. Закрой приложение и повтори."
+                                    let gone = ok && !executable.exists();
+                                    status = match (std::mem::take(&mut replaced), gone) {
+                                        (false, true) => "Приложение удалено",
+                                        (false, false) => {
+                                            "Удаление не завершилось. Закрой приложение и повтори."
+                                        }
+                                        (true, true) => "Установлена актуальная сборка, прежняя удалена",
+                                        (true, false) => {
+                                            "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
+                                        }
                                     };
                                     active = None;
                                     refresh = true;
@@ -274,9 +300,25 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         "Установка отменена или прервана"
                                     };
                                 }
-                                active = None;
+                                let id = active.take().map(|(id, _)| id).unwrap_or_default();
                                 online.installed(ok);
                                 refresh = true;
+                                if let Some((program, arguments, executable)) =
+                                    replacing.take().filter(|_| ok)
+                                {
+                                    match std::process::Command::new(program).args(arguments).spawn()
+                                    {
+                                        Ok(child) => {
+                                            active = Some((id, child));
+                                            removing = Some(executable);
+                                            replaced = true;
+                                            status = "";
+                                        }
+                                        Err(_) => {
+                                            status = "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
+                                        }
+                                    }
+                                }
                                 }
                             }
                         }
@@ -1292,7 +1334,9 @@ impl Desktop {
             );
         }
         if asking {
-            let message = if self.local["migration"] == true {
+            let message = if self.local["migration"] == true && id != "native.path" {
+                "Установится актуальная сборка, прежняя версия будет удалена. Настройки останутся. Сначала закрой приложение, в том числе в трее."
+            } else if self.local["migration"] == true {
                 "Path Rebuilt установится отдельно. Перед запуском мастера закройте обе версии Path."
             } else if id == ID {
                 "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте."

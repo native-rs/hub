@@ -121,14 +121,22 @@ pub fn version(app: &Installation) -> Option<String> {
 /// It is the program beside the executable Hub already starts, and only when Windows has that
 /// folder registered as the installation of this application: the shared native. setup
 /// (`Uninstall.exe`) or the earlier Inno Setup wizard (`unins000.exe`). Hub itself is not offered.
-pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [&'static str])> {
+pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, Vec<String>)> {
     if app.id == "native.hub" {
         return None;
     }
     let parent = app.executable.parent()?;
-    let id = keys(&app.id)
+    let texts = |arguments: &[&str]| arguments.iter().map(|a| a.to_string()).collect();
+    let Some(id) = keys(&app.id)
         .iter()
-        .find(|id| installed_version(&app.executable, id).is_some())?;
+        .find(|id| installed_version(&app.executable, id).is_some())
+    else {
+        // Srez before Preview was a Windows Installer package: Windows removes it by its code.
+        let code = (app.id == "native.srez").then(|| package(parent)).flatten()?;
+        let system = std::env::var_os("SystemRoot")?;
+        let program = Path::new(&system).join("System32").join("msiexec.exe");
+        return Some((program, texts(&["/x", &code, "/qn", "/norestart"])));
+    };
     // Path Rebuilt keeps its program one folder below the installation.
     let folder = if *id == "native.Path.Rebuilt.Preview" {
         parent.parent()?
@@ -137,11 +145,77 @@ pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [
     };
     let own = folder.join("Uninstall.exe");
     if own.is_file() {
-        return Some((own, &["/silent"]));
+        return Some((own, texts(&["/silent"])));
     }
     let inno = folder.join("unins000.exe");
     inno.is_file()
-        .then_some((inno, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]))
+        .then(|| (inno, texts(&["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])))
+}
+/// The product code of the Windows Installer package "Srez" installed into this folder. Only a
+/// key that is a code in braces is taken, and nothing but that name is read from it.
+fn package(folder: &Path) -> Option<String> {
+    const ROOT: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    let mut root = null_mut();
+    // The key name ends in NUL and the handle is closed below.
+    if unsafe {
+        RegOpenKeyExW(HKEY_CURRENT_USER, wide(OsStr::new(ROOT)).as_ptr(), 0, KEY_READ, &mut root)
+    } != 0
+    {
+        return None;
+    }
+    let mut found = None;
+    for index in 0.. {
+        let mut name = [0u16; 64];
+        let mut len = name.len() as u32;
+        // The buffer has room for len units.
+        let code = unsafe {
+            RegEnumKeyExW(
+                root,
+                index,
+                name.as_mut_ptr(),
+                &mut len,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if code == 259 {
+            break; // ERROR_NO_MORE_ITEMS
+        }
+        if code != 0 {
+            continue; // a longer name is not a product code
+        }
+        let Ok(name) = String::from_utf16(&name[..len as usize]) else { continue };
+        let b = name.as_bytes();
+        let coded = b.len() == 38
+            && b[0] == b'{'
+            && b[37] == b'}'
+            && b[1..37].iter().enumerate().all(|(i, c)| {
+                if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() }
+            });
+        if !coded {
+            continue;
+        }
+        let key = wide(OsStr::new(&format!(r"{ROOT}\{name}")));
+        let here = read(&key, "InstallLocation")
+            .is_some_and(|dir| Path::new(dir.trim_end_matches('\\')) == folder);
+        if here && read(&key, "DisplayName").as_deref() == Some("Srez") {
+            found = Some(name);
+            break;
+        }
+    }
+    // The handle was opened above.
+    unsafe { RegCloseKey(root) };
+    found
+}
+/// The uninstaller of an installation from before Preview, which the current build replaces.
+pub fn former(app: &Installation) -> Option<(std::path::PathBuf, Vec<String>)> {
+    let key = preview_key(&app.id)?;
+    if installed_version(&app.executable, key).is_some() {
+        return None;
+    }
+    uninstaller(app).filter(|(program, _)| !program.ends_with("Uninstall.exe"))
 }
 pub fn target(
     catalog: &native_contracts::runtime::Catalog,
@@ -179,6 +253,8 @@ pub fn target(
             {
                 Preview
             }
+            // Every current build of these is a Preview one: the earlier installation moves to it.
+            "native.flow" | "native.run" | "native.pack" | "native.clip" | "native.srez" => Former,
             _ => Stable,
         };
         (version, channel)
