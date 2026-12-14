@@ -263,11 +263,17 @@ pub fn former_hub() -> Option<(std::path::PathBuf, Vec<String>, std::path::PathB
         } else {
             &["/S"]
         };
-        (own, texts(args))
+        (own, args.iter().map(|s| (*s).to_owned()).collect())
     } else {
         let inno = folder.join("unins000.exe");
         inno.is_file().then(|| {
-            (inno, texts(&["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]))
+            (
+                inno,
+                ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect(),
+            )
         })?
     };
     Some((program, arguments, exe))

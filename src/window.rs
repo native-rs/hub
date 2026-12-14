@@ -310,16 +310,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Some(executable) = removing.take() {
                                     // Gone means gone: a program left on the disk is not removed.
                                     let gone = ok && !executable.exists();
-                                    status = match (std::mem::take(&mut replaced), gone) {
-                                        (false, true) => "Приложение удалено",
-                                        (false, false) => {
-                                            "Удаление не завершилось. Закрой приложение и повтори."
-                                        }
-                                        (true, true) => "Установлена актуальная сборка, прежняя удалена",
-                                        (true, false) => {
-                                            "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
-                                        }
-                                    };
+                                    let was_replaced = std::mem::take(&mut replaced);
+                                    if was_replaced && online.queued() {
+                                        online.installed(gone);
+                                    } else {
+                                        status = match (was_replaced, gone) {
+                                            (false, true) => "Приложение удалено",
+                                            (false, false) => {
+                                                "Удаление не завершилось. Закрой приложение и повтори."
+                                            }
+                                            (true, true) => "Установлена актуальная сборка, прежняя удалена",
+                                            (true, false) => {
+                                                "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
+                                            }
+                                        };
+                                    }
                                     active = None;
                                     refresh = true;
                                 } else {
@@ -331,7 +336,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     };
                                 }
                                 let id = active.take().map(|(id, _)| id).unwrap_or_default();
-                                online.installed(ok);
                                 refresh = true;
                                 if let Some((program, arguments, executable)) = replacing
                                     .take()
@@ -374,9 +378,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                             status = "";
                                         }
                                         Err(_) => {
-                                            status = "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
+                                            if online.queued() {
+                                                online.installed(false);
+                                            } else {
+                                                status = "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
+                                            }
                                         }
                                     }
+                                } else {
+                                    online.installed(ok);
                                 }
                                 }
                             }
