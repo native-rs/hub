@@ -526,7 +526,7 @@ impl Desktop {
                 self.clear_search(w, cx);
                 // The search field leaves the window with the page; the frame takes the keys.
                 if !self.searchable() {
-                    w.blur();
+                    w.blur(cx);
                 }
             }
             Some("detail") => self.local["detail"] = a["id"].clone(),
