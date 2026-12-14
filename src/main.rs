@@ -44,6 +44,10 @@ enum Command {
         enabled: bool,
     },
     #[cfg(windows)]
+    Remove {
+        id: String,
+    },
+    #[cfg(windows)]
     Download {
         id: String,
         version: String,
@@ -106,6 +110,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         | Command::CancelDownload
         | Command::UpdateAll
         | Command::Apply { .. }
+        | Command::Remove { .. }
         | Command::Preferences { .. } => {
             return Err(io::ErrorKind::InvalidInput.into());
         }
