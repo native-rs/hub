@@ -306,10 +306,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 refresh = true;
                                 if let Some((program, arguments, executable)) = replacing
                                     .take()
-                                    .filter(|_| {
+                                    .filter(|(.., old_exe)| {
                                         ok && crate::versions::target(&catalog, &id).is_some_and(
                                             |t| t.channel == crate::releases::Channel::Preview,
-                                        )
+                                        ) && catalog.find(&id).is_some_and(|new_app| {
+                                            new_app
+                                                .executable
+                                                .parent()
+                                                .zip(old_exe.parent())
+                                                .is_some_and(|(a, b)| {
+                                                    match (
+                                                        std::fs::canonicalize(a),
+                                                        std::fs::canonicalize(b),
+                                                    ) {
+                                                        (Ok(a), Ok(b)) => a != b,
+                                                        _ => !a
+                                                            .to_string_lossy()
+                                                            .eq_ignore_ascii_case(
+                                                                &b.to_string_lossy(),
+                                                            ),
+                                                    }
+                                                })
+                                        })
                                     })
                                 {
                                     match std::process::Command::new(program).args(arguments).spawn()
