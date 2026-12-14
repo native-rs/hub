@@ -208,18 +208,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 let busy = old.as_ref().is_some_and(|(.., exe)| {
                                     std::fs::OpenOptions::new().write(true).open(exe).is_err()
                                 });
-                                match online.launch(&catalog, &id, &version, false) {
-                                    _ if busy => {
-                                        status = "Сначала закрой приложение, в том числе в трее"
-                                    }
-                                    Ok(child) => {
-                                        replacing = old;
-                                        if id == ID {
-                                            crate::tray::quit(target as isize);
+                                if busy {
+                                    status = "Сначала закрой приложение, в том числе в трее"
+                                } else {
+                                    match online.launch(&catalog, &id, &version, false) {
+                                        Ok(child) => {
+                                            replacing = old;
+                                            if id == ID {
+                                                crate::tray::quit(target as isize);
+                                            }
+                                            active = Some((id, child));
                                         }
-                                        active = Some((id, child));
+                                        Err(msg) => status = msg,
                                     }
-                                    Err(msg) => status = msg,
                                 }
                             }
                             true
