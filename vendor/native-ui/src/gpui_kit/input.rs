@@ -111,6 +111,11 @@ impl InputState {
         window.focus(&self.focus_handle, cx);
     }
 
+    /// Whether the field holds the keyboard focus.
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
+    }
+
     pub fn select_all(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx);

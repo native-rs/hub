@@ -525,7 +525,7 @@ impl Desktop {
                 self.local["confirm"] = Value::Null;
                 self.clear_search(w, cx);
                 // The search field leaves the window with the page; the frame takes the keys.
-                if !self.searchable() {
+                if !self.searchable() && self.query.read(cx).is_focused(w) {
                     w.blur(cx);
                 }
             }
