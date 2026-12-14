@@ -108,15 +108,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     // Hub's copy is written first: a failed or interrupted start must not lose it.
                     let kept = preferences.theme != Default::default() || {
                         preferences.theme = shared;
-                        let saved = std::fs::create_dir_all(prefs_path.parent().unwrap())
+                        // Unsaved, the window still wears it, and the next start tries again.
+                        std::fs::create_dir_all(prefs_path.parent().unwrap())
                             .and_then(|_| {
                                 std::fs::write(&prefs_path, serde_json::to_vec(&preferences)?)
                             })
-                            .is_ok();
-                        if !saved {
-                            preferences.theme = Default::default();
-                        }
-                        saved
+                            .is_ok()
                     };
                     if kept {
                         let _ = core.change(
