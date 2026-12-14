@@ -412,7 +412,7 @@ mod tests {
         r["draft"] = json!(true);
         assert!(pick(&t, vec![r]).is_err());
         assert!(
-            pick(&t, vec![release(&t, "0.3.1", b"old")])
+            pick(&path(Channel::Rebuilt), vec![release(&t, "0.3.1", b"old")])
                 .unwrap()
                 .is_none()
         );
