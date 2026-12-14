@@ -86,7 +86,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || {
                 let mut previous = None;
                 let mut active: Option<(String, std::process::Child)> = None;
-                let mut removing = false;
+                let mut removing: Option<std::path::PathBuf> = None;
                 let prefs_path =
                     std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
                         .join("native/native.hub/catalog.json");
@@ -208,18 +208,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if active.is_some() || online.queued() {
                                 status = "Сначала заверши текущее действие"
                             } else {
-                                let found = subscription
-                                    .current()
-                                    .apps
-                                    .iter()
-                                    .find(|app| app.id == id)
-                                    .and_then(crate::versions::uninstaller);
-                                match found.map(|(program, arguments)| {
+                                let current = subscription.current();
+                                let app = current.apps.iter().find(|app| app.id == id);
+                                let found = app.and_then(crate::versions::uninstaller);
+                                let executable = app.map(|app| app.executable.clone());
+                                // The earlier wizard does not close a running program: it would
+                                // drop its entry in Windows and leave the program behind. A
+                                // running program's file cannot be opened for writing.
+                                let busy = found.as_ref().is_some_and(|(program, _)| {
+                                    !program.ends_with("Uninstall.exe")
+                                        && executable.as_ref().is_some_and(|exe| {
+                                            std::fs::OpenOptions::new().write(true).open(exe).is_err()
+                                        })
+                                });
+                                match found.filter(|_| !busy).map(|(program, arguments)| {
                                     std::process::Command::new(program).args(arguments).spawn()
                                 }) {
+                                    _ if busy => {
+                                        status = "Сначала закрой приложение, в том числе в трее"
+                                    }
                                     Some(Ok(child)) => {
                                         active = Some((id, child));
-                                        removing = true;
+                                        removing = executable;
                                         status = "";
                                     }
                                     Some(Err(_)) => status = "Не удалось запустить удаление",
@@ -247,8 +257,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             Ok(None) => {}
                             result => {
                                 let ok = result.is_ok_and(|s| s.is_some_and(|x| x.success()));
-                                if std::mem::take(&mut removing) {
-                                    status = if ok {
+                                if let Some(executable) = removing.take() {
+                                    // Gone means gone: a program left on the disk is not removed.
+                                    status = if ok && !executable.exists() {
                                         "Приложение удалено"
                                     } else {
                                         "Удаление не завершилось. Закрой приложение и повтори."
@@ -359,7 +370,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .filter(|app| crate::versions::uninstaller(app).is_some())
                         .map(|app| &app.id)
                         .collect();
-                    let payload = serde_json::json!({"removable":removable,"removing":removing,"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
+                    let payload = serde_json::json!({"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;
                     }
