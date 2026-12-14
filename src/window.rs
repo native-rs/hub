@@ -205,18 +205,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             true
                         }
                         Ok(Command::Remove { id }) => {
-                            if active.is_some() || online.queued() {
+                            if active.is_some() || online.busy() {
                                 status = "Сначала заверши текущее действие"
                             } else {
                                 let current = subscription.current();
                                 let app = current.apps.iter().find(|app| app.id == id);
                                 let found = app.and_then(crate::versions::uninstaller);
                                 let executable = app.map(|app| app.executable.clone());
-                                // The earlier wizard does not close a running program: it would
-                                // drop its entry in Windows and leave the program behind. A
-                                // running program's file cannot be opened for writing.
-                                let busy = found.as_ref().is_some_and(|(program, _)| {
-                                    !program.ends_with("Uninstall.exe")
+                                // Earlier wizards (Inno Setup, NSIS) do not close a running program:
+                                // they would drop its entry in Windows and leave the program behind.
+                                // A running program's file cannot be opened for writing.
+                                let busy = found.as_ref().is_some_and(|(_, arguments)| {
+                                    !arguments.contains(&"/silent")
                                         && executable.as_ref().is_some_and(|exe| {
                                             std::fs::OpenOptions::new().write(true).open(exe).is_err()
                                         })
@@ -1091,6 +1091,7 @@ impl Desktop {
             .detail(note);
         let mut buttons = Vec::new();
         let idle = self.data["installing"].is_null()
+            && online["downloading"].is_null()
             && online["queue"].as_array().is_none_or(|q| q.is_empty());
         if self.page == "links" {
             if installed {

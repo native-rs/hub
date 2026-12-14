@@ -33,16 +33,20 @@ fn read(key: &[u16], field: &str) -> Option<String> {
     String::from_utf16(units.strip_suffix(&[0])?).ok()
 }
 
-fn installed_version(exe: &Path, id: &str) -> Option<String> {
-    let parent = exe.parent()?;
+fn uninstall_key(id: &str) -> Vec<u16> {
     let suffix = if id == "native.Path.Preview.Local" {
         ""
     } else {
         "_is1"
     };
-    let key = wide(OsStr::new(&format!(
+    wide(OsStr::new(&format!(
         r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}{suffix}"
-    )));
+    )))
+}
+
+fn installed_version(exe: &Path, id: &str) -> Option<String> {
+    let parent = exe.parent()?;
+    let key = uninstall_key(id);
     let dir = read(&key, "InstallLocation")?;
     let location = Path::new(&dir);
     let matches = if id == "native.Path.Rebuilt.Preview" {
@@ -137,7 +141,14 @@ pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [
     };
     let own = folder.join("Uninstall.exe");
     if own.is_file() {
-        return Some((own, &["/silent"]));
+        // Both native-setup and earlier NSIS packages use Uninstall.exe. native-setup writes
+        // QuietUninstallString and closes a running program; NSIS needs /S (case-sensitive).
+        let args: &'static [&'static str] = if read(&uninstall_key(id), "QuietUninstallString").is_some() {
+            &["/silent"]
+        } else {
+            &["/S"]
+        };
+        return Some((own, args));
     }
     let inno = folder.join("unins000.exe");
     inno.is_file()
