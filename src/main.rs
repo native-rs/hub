@@ -61,6 +61,10 @@ enum Command {
         id: String,
         version: String,
     },
+    #[cfg(windows)]
+    Remove {
+        id: String,
+    },
     InstalledApps,
     Open {
         id: String,
@@ -111,6 +115,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         | Command::CancelDownload
         | Command::UpdateAll
         | Command::Apply { .. }
+        | Command::Remove { .. }
         | Command::Preferences { .. } => {
             return Err(io::ErrorKind::InvalidInput.into());
         }

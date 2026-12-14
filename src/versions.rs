@@ -1,4 +1,5 @@
-//! Optional version labels for installed components. Never execute uninstall strings.
+//! Optional version labels for installed components. Never execute uninstall strings: removal
+//! runs the uninstaller found in the application's own folder, with arguments written here.
 use native_contracts::runtime::Installation;
 use std::{ffi::OsStr, mem::size_of, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut};
 use windows_sys::{
@@ -32,16 +33,20 @@ fn read(key: &[u16], field: &str) -> Option<String> {
     String::from_utf16(units.strip_suffix(&[0])?).ok()
 }
 
-fn installed_version(exe: &Path, id: &str) -> Option<String> {
-    let parent = exe.parent()?;
+fn uninstall_key(id: &str) -> Vec<u16> {
     let suffix = if id == "native.Path.Preview.Local" {
         ""
     } else {
         "_is1"
     };
-    let key = wide(OsStr::new(&format!(
+    wide(OsStr::new(&format!(
         r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}{suffix}"
-    )));
+    )))
+}
+
+fn installed_version(exe: &Path, id: &str) -> Option<String> {
+    let parent = exe.parent()?;
+    let key = uninstall_key(id);
     let dir = read(&key, "InstallLocation")?;
     let location = Path::new(&dir);
     let matches = if id == "native.Path.Rebuilt.Preview" {
@@ -90,8 +95,8 @@ fn file_version(path: &Path) -> Option<String> {
         Some(format!("{}.{}.{}", hi >> 16, hi & 65535, lo >> 16))
     }
 }
-pub fn version(app: &Installation) -> Option<String> {
-    let ids: &[&str] = match app.id.as_str() {
+fn keys(id: &str) -> &'static [&'static str] {
+    match id {
         "native.path" => &[
             "native.Path",
             "native.Path.Rebuilt.Preview",
@@ -106,14 +111,48 @@ pub fn version(app: &Installation) -> Option<String> {
         "native.run" => &["native.Run", "native.Run.Preview"],
         "native.hub" => &["native.Hub", "native.Hub.Preview"],
         "native.clip" => &["Buffer.Clipboard", "native.Clip.Preview"],
-        "native.srez" => {
-            return installed_version(&app.executable, "native.Srez.Preview")
-                .or_else(|| file_version(&app.executable));
-        }
-        _ => return None,
-    };
-    ids.iter()
+        "native.srez" => &["native.Srez.Preview"],
+        _ => &[],
+    }
+}
+pub fn version(app: &Installation) -> Option<String> {
+    keys(&app.id)
+        .iter()
         .find_map(|id| installed_version(&app.executable, id))
+        .or_else(|| (app.id == "native.srez").then(|| file_version(&app.executable)).flatten())
+}
+/// The uninstaller of an installation that Hub can remove without a wizard, with its arguments.
+/// It is the program beside the executable Hub already starts, and only when Windows has that
+/// folder registered as the installation of this application: the shared native. setup
+/// (`Uninstall.exe`) or the earlier Inno Setup wizard (`unins000.exe`). Hub itself is not offered.
+pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [&'static str])> {
+    if app.id == "native.hub" {
+        return None;
+    }
+    let parent = app.executable.parent()?;
+    let id = keys(&app.id)
+        .iter()
+        .find(|id| installed_version(&app.executable, id).is_some())?;
+    // Path Rebuilt keeps its program one folder below the installation.
+    let folder = if *id == "native.Path.Rebuilt.Preview" {
+        parent.parent()?
+    } else {
+        parent
+    };
+    let own = folder.join("Uninstall.exe");
+    if own.is_file() {
+        // Both native-setup and earlier NSIS packages use Uninstall.exe. native-setup writes
+        // QuietUninstallString and closes a running program; NSIS needs /S (case-sensitive).
+        let args: &'static [&'static str] = if read(&uninstall_key(id), "QuietUninstallString").is_some() {
+            &["/silent"]
+        } else {
+            &["/S"]
+        };
+        return Some((own, args));
+    }
+    let inno = folder.join("unins000.exe");
+    inno.is_file()
+        .then_some((inno, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]))
 }
 pub fn target(
     catalog: &native_contracts::runtime::Catalog,

@@ -89,6 +89,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || {
                 let mut previous = None;
                 let mut active: Option<(String, std::process::Child)> = None;
+                let mut removing: Option<std::path::PathBuf> = None;
                 let prefs_path =
                     std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
                         .join("native/native.hub/catalog.json");
@@ -229,6 +230,42 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             true
                         }
+                        Ok(Command::Remove { id }) => {
+                            if active.is_some() || online.busy() {
+                                status = "Сначала заверши текущее действие"
+                            } else {
+                                let current = subscription.current();
+                                let app = current.apps.iter().find(|app| app.id == id);
+                                let found = app.and_then(crate::versions::uninstaller);
+                                let executable = app.map(|app| app.executable.clone());
+                                // Earlier wizards (Inno Setup, NSIS) do not close a running program:
+                                // they would drop its entry in Windows and leave the program behind.
+                                // A running program's file cannot be opened for writing.
+                                let busy = found.as_ref().is_some_and(|(_, arguments)| {
+                                    !arguments.contains(&"/silent")
+                                        && executable.as_ref().is_some_and(|exe| {
+                                            std::fs::OpenOptions::new().write(true).open(exe).is_err()
+                                        })
+                                });
+                                match found.filter(|_| !busy).map(|(program, arguments)| {
+                                    std::process::Command::new(program).args(arguments).spawn()
+                                }) {
+                                    _ if busy => {
+                                        status = "Сначала закрой приложение, в том числе в трее"
+                                    }
+                                    Some(Ok(child)) => {
+                                        active = Some((id, child));
+                                        removing = executable;
+                                        status = "";
+                                    }
+                                    Some(Err(_)) => status = "Не удалось запустить удаление",
+                                    None => {
+                                        status = "Это приложение удаляется через «Приложения Windows»"
+                                    }
+                                }
+                            }
+                            true
+                        }
                         Ok(Command::Refresh) => true,
                         Ok(cmd) => {
                             status = perform(&catalog, cmd).unwrap_or_else(|e| {
@@ -241,11 +278,25 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             true
                         }
                     };
-                    if let Some((_, child)) = &mut active {
+                    if let Some((active_id, child)) = &mut active {
                         match child.try_wait() {
                             Ok(None) => {}
                             result => {
                                 let ok = result.is_ok_and(|s| s.is_some_and(|x| x.success()));
+                                if let Some(executable) = removing.take() {
+                                    // Gone means gone: a program left on the disk is not removed.
+                                    let gone = ok && !executable.exists();
+                                    if gone {
+                                        clear_stale_registration(active_id, &executable);
+                                    }
+                                    status = if gone {
+                                        "Приложение удалено"
+                                    } else {
+                                        "Удаление не завершилось. Закрой приложение и повтори."
+                                    };
+                                    active = None;
+                                    refresh = true;
+                                } else {
                                 if !online.queued() {
                                     status = if ok {
                                         "Мастер завершил работу"
@@ -256,6 +307,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 active = None;
                                 online.installed(ok);
                                 refresh = true;
+                                }
                             }
                         }
                     }
@@ -343,7 +395,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .map(|app| (app.id.clone(), app.name.clone()))
                             .collect(),
                     );
-                    let payload = serde_json::json!({"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
+                    let removable: Vec<_> = apps
+                        .iter()
+                        .filter(|app| crate::versions::uninstaller(app).is_some())
+                        .map(|app| &app.id)
+                        .collect();
+                    let payload = serde_json::json!({"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;
                     }
@@ -1045,7 +1102,7 @@ impl Desktop {
             text(&p["help"])
         };
         let note = if self.data["installing"] == id {
-            "Идёт установка".into()
+            if self.data["removing"] == true { "Удаляется" } else { "Идёт установка" }.into()
         } else if online["downloading"] == id {
             format!("Загрузка   {} %", online["percent"])
         } else if version.is_string() {
@@ -1059,6 +1116,7 @@ impl Desktop {
             .detail(note);
         let mut buttons = Vec::new();
         let idle = self.data["installing"].is_null()
+            && online["downloading"].is_null()
             && online["queue"].as_array().is_none_or(|q| q.is_empty());
         if self.page == "links" {
             if installed {
@@ -1128,6 +1186,17 @@ impl Desktop {
                 Icon::Link,
                 json!({"cmd":"link","id":id,"enabled":!enabled}),
             ));
+            // Without its own uninstaller in sight the application is removed in Windows.
+            let own = self.data["removable"].as_array().is_some_and(|r| r.contains(&p["id"]));
+            if own && idle {
+                menu.push((
+                    "Удалить",
+                    Icon::Delete,
+                    json!({"ui":"ask","action":{"cmd":"remove","id":id}}),
+                ));
+            } else if !own && id != ID {
+                menu.push(("Удалить в Windows", Icon::Delete, json!({"cmd":"installed_apps"})));
+            }
         }
         (row, buttons, menu)
     }
@@ -1238,6 +1307,16 @@ impl Desktop {
             format!("{}  ·  {version}", text(&p["help"]))
         };
         let dismiss = Self::on(json!({"ui":"dismiss"}), cx);
+        if asking && confirm["cmd"] == "remove" {
+            return Some(
+                Dialog::new("confirm", format!("Удалить {name}?"), "Удалить")
+                    .text(format!(
+                        "{subtitle}\n\nСохрани работу в {name}: он закроется без вопросов и будет удалён с этого компьютера. Его настройки и твои файлы останутся."
+                    ))
+                    .on_confirm(Self::on(json!({"ui":"accept"}), cx))
+                    .on_cancel(dismiss),
+            );
+        }
         if asking {
             let message = if self.local["migration"] == true {
                 "Path Rebuilt установится отдельно. Перед запуском мастера закройте обе версии Path."
@@ -1385,6 +1464,26 @@ impl Render for Desktop {
                 }
             }
         }
+    }
+}
+
+fn clear_stale_registration(id: &str, removed: &std::path::Path) {
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let marker = std::path::PathBuf::from(base)
+        .join("native")
+        .join("components")
+        .join(format!("{id}.path"));
+    let Ok(text) = std::fs::read_to_string(&marker) else {
+        return;
+    };
+    let pointed = std::path::PathBuf::from(text.trim_start_matches('\u{feff}').trim_end());
+    let same = pointed
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&removed.to_string_lossy());
+    if same {
+        let _ = std::fs::remove_file(&marker);
     }
 }
 
