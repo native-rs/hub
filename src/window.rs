@@ -524,6 +524,10 @@ impl Desktop {
                 self.local["key"] = Value::Null;
                 self.local["confirm"] = Value::Null;
                 self.clear_search(w, cx);
+                // The search field leaves the window with the page; the frame takes the keys.
+                if !self.searchable() {
+                    w.blur();
+                }
             }
             Some("detail") => self.local["detail"] = a["id"].clone(),
             Some("key") => self.local["key"] = a["id"].clone(),
