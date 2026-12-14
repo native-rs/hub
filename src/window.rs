@@ -1063,6 +1063,15 @@ impl Desktop {
                 }
             }
         }
+        // Beside two buttons a narrow tile has room for the version only; "Открыть" already
+        // says that the application is installed.
+        if buttons.len() > 1
+            && version.is_string()
+            && self.data["installing"] != id
+            && online["downloading"] != id
+        {
+            row = row.detail(text(version));
+        }
         let mut menu = vec![("О приложении", Icon::Info, json!({"ui":"detail","id":id}))];
         if installed {
             menu.push(("Открыть папку", Icon::FolderOpen, json!({"cmd":"folder","id":id})));
