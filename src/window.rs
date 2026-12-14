@@ -1130,6 +1130,7 @@ impl Desktop {
         }
         let view = cx.entity().downgrade();
         List::new("catalog", rows)
+            .tiles(self.data["preferences"]["list"] != true)
             .selected(self.selected.clone())
             .empty(if !q.is_empty() {
                 "Ничего не найдено"
@@ -1237,7 +1238,7 @@ impl Desktop {
         } else {
             None
         };
-        Some(match main {
+        let mut dialog = match main {
             Some((label, action)) => Dialog::new("detail", name, label)
                 .cancel_label("Закрыть")
                 .on_confirm(cx.listener(move |this, _, w, cx| {
@@ -1248,7 +1249,12 @@ impl Desktop {
             None => Dialog::notice("detail", name, "Закрыть"),
         }
         .text(about.trim().to_owned())
-        .on_cancel(dismiss))
+        .on_cancel(dismiss);
+        // Everything the application offers is in sight here, not only in the row's menu.
+        for (label, _, action) in self.product(p).2.into_iter().skip(1) {
+            dialog = dialog.action(label, Self::on(action, cx));
+        }
+        Some(dialog)
     }
 }
 
@@ -1328,6 +1334,14 @@ impl Render for Desktop {
                     frame.commands(CommandBar::new(
                         "catalog-commands",
                         vec![
+                            BarCommand::new(
+                                if list { Icon::Grid } else { Icon::List },
+                                if list { "Сеткой" } else { "Списком" },
+                            )
+                            .on_click(Self::on(
+                                json!({"cmd":"preferences","list":!list,"alphabetical":alpha}),
+                                cx,
+                            )),
                             BarCommand::new(Icon::ArrowSort, "По алфавиту")
                                 .selected(alpha)
                                 .on_click(Self::on(

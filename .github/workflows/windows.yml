@@ -58,9 +58,11 @@ jobs:
             using System;
             using System.Runtime.InteropServices;
             [StructLayout(LayoutKind.Sequential)] public struct Point {public int X; public int Y;}
+            [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left; public int Top; public int Right; public int Bottom;}
             public static class HubInput {
               [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref Point p);
               [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect r);
               [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr info);
             }
           '@
@@ -90,6 +92,10 @@ jobs:
             Save-HubView 'restored'
             $shell.SendKeys('^4')
             Save-HubView 'updates'
+            $client = New-Object Rect
+            [void][HubInput]::GetClientRect($app.MainWindowHandle,[ref]$client)
+            Invoke-HubClick 100 ($client.Bottom - 60)
+            Save-HubView 'settings'
             $g.Dispose()
             $im.Dispose()
           } finally {
@@ -113,6 +119,7 @@ jobs:
             details.png
             updates.png
             restored.png
+            settings.png
       - name: Get the native. installer
         id: setup-tool
         uses: actions/cache@v4
