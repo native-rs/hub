@@ -1461,7 +1461,7 @@ fn clear_stale_registration(id: &str, removed: &std::path::Path) {
     let same = pointed
         .to_string_lossy()
         .eq_ignore_ascii_case(&removed.to_string_lossy());
-    if same || !pointed.is_file() {
+    if same {
         let _ = std::fs::remove_file(&marker);
     }
 }
