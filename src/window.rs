@@ -1285,7 +1285,7 @@ impl Desktop {
             return Some(
                 Dialog::new("confirm", format!("Удалить {name}?"), "Удалить")
                     .text(format!(
-                        "{subtitle}\n\n{name} закроется и будет удалён с этого компьютера. Его настройки и твои файлы останутся."
+                        "{subtitle}\n\nСохрани работу в {name}: он закроется без вопросов и будет удалён с этого компьютера. Его настройки и твои файлы останутся."
                     ))
                     .on_confirm(Self::on(json!({"ui":"accept"}), cx))
                     .on_cancel(dismiss),
