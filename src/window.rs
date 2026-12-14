@@ -121,12 +121,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "Часть обновлений не установлена"
                     }
                 });
-                if let Some((program, arguments, executable)) = saved_old_hub
-                    && let Ok(child) = std::process::Command::new(program).args(arguments).spawn()
-                {
-                    active = Some((ID.to_owned(), child));
-                    removing = Some(executable);
-                    replaced = true;
+                let mut restore_hub_startup = false;
+                if let Some((program, arguments, executable)) = saved_old_hub {
+                    restore_hub_startup = control::hub_startup_enabled(&executable);
+                    if let Ok(child) = std::process::Command::new(program).args(arguments).spawn() {
+                        active = Some((ID.to_owned(), child));
+                        removing = Some(executable);
+                        replaced = true;
+                    } else {
+                        restore_hub_startup = false;
+                    }
                 }
                 let mut core = control::Control::default();
                 core.sync(&catalog);
@@ -311,6 +315,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     // Gone means gone: a program left on the disk is not removed.
                                     let gone = ok && !executable.exists();
                                     let was_replaced = std::mem::take(&mut replaced);
+                                    if std::mem::take(&mut restore_hub_startup) && gone {
+                                        control::enable_own_startup();
+                                    }
                                     if was_replaced && online.queued() {
                                         online.installed(gone);
                                     } else {
