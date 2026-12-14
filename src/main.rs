@@ -44,10 +44,6 @@ enum Command {
         enabled: bool,
     },
     #[cfg(windows)]
-    Remove {
-        id: String,
-    },
-    #[cfg(windows)]
     Download {
         id: String,
         version: String,
@@ -60,6 +56,10 @@ enum Command {
     Apply {
         id: String,
         version: String,
+    },
+    #[cfg(windows)]
+    Remove {
+        id: String,
     },
     InstalledApps,
     Open {
