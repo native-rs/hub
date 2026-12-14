@@ -306,7 +306,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             true
                         }
                     };
-                    if let Some((_, child)) = &mut active {
+                    if let Some((active_id, child)) = &mut active {
                         match child.try_wait() {
                             Ok(None) => {}
                             result => {
@@ -314,6 +314,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Some(executable) = removing.take() {
                                     // Gone means gone: a program left on the disk is not removed.
                                     let gone = ok && !executable.exists();
+                                    if gone {
+                                        clear_stale_registration(active_id, &executable);
+                                    }
                                     let was_replaced = std::mem::take(&mut replaced);
                                     if std::mem::take(&mut restore_hub_startup) && gone {
                                         control::enable_own_startup();
@@ -1563,6 +1566,26 @@ impl Render for Desktop {
                 }
             }
         }
+    }
+}
+
+fn clear_stale_registration(id: &str, removed: &std::path::Path) {
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let marker = std::path::PathBuf::from(base)
+        .join("native")
+        .join("components")
+        .join(format!("{id}.path"));
+    let Ok(text) = std::fs::read_to_string(&marker) else {
+        return;
+    };
+    let pointed = std::path::PathBuf::from(text.trim_start_matches('\u{feff}').trim_end());
+    let same = pointed
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&removed.to_string_lossy());
+    if same || !pointed.is_file() {
+        let _ = std::fs::remove_file(&marker);
     }
 }
 
