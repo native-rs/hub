@@ -549,7 +549,13 @@ impl Desktop {
                     (self.send)(cmd)
                 }
             }
-            None => (self.send)(a),
+            None => {
+                // Sorting moves the rows, and the selection is kept by row number.
+                if a["cmd"] == "preferences" {
+                    self.selected.clear();
+                }
+                (self.send)(a)
+            }
             _ => {}
         }
     }
