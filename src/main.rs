@@ -44,6 +44,10 @@ enum Command {
         enabled: bool,
     },
     #[cfg(windows)]
+    Theme {
+        theme: native_contracts::core::Theme,
+    },
+    #[cfg(windows)]
     Download {
         id: String,
         version: String,
@@ -102,6 +106,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         | Command::CheckUpdates
         | Command::AutoCheck { .. }
         | Command::Tray { .. }
+        | Command::Theme { .. }
         | Command::Download { .. }
         | Command::CancelDownload
         | Command::UpdateAll

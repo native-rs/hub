@@ -184,6 +184,9 @@ impl Control {
             .collect();
         json!({"settings":self.settings,"broken":self.broken,"startup":startup,"active":self.held.keys().collect::<Vec<_>>()})
     }
+    pub fn theme(&self) -> Theme {
+        self.settings.shared.theme
+    }
     pub fn change(&mut self, c: &Catalog, change: Change) -> Result<()> {
         let mut next = self.settings.clone();
         let mut acquired = None;

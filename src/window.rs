@@ -27,12 +27,15 @@ struct Preferences {
     /// The one shared icon of native. in the notification area; off unless the user asks for it.
     #[serde(default)]
     tray: bool,
+    /// The theme of this window only. Other applications keep their own (the user's rule).
+    #[serde(default)]
+    theme: native_contracts::core::Theme,
 }
 fn automatic_checks() -> bool { true }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { list: false, alphabetical: false, automatic: true, tray: false }
+        Self { list: false, alphabetical: false, automatic: true, tray: false, theme: Default::default() }
     }
 }
 
@@ -98,6 +101,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let mut online = online::Online::new(prefs_path.with_file_name("updates"));
                 let mut core = control::Control::default();
                 core.sync(&catalog);
+                // Earlier versions kept this choice in Core, and Path, Flow, Run, Clip and Srez
+                // followed it. Take it over once and hand those applications back to Windows.
+                let shared = core.theme();
+                if shared != Default::default() {
+                    // Hub's copy is written first: a failed or interrupted start must not lose it.
+                    let kept = preferences.theme != Default::default() || {
+                        preferences.theme = shared;
+                        // Unsaved, the window still wears it, and the next start tries again.
+                        std::fs::create_dir_all(prefs_path.parent().unwrap())
+                            .and_then(|_| {
+                                std::fs::write(&prefs_path, serde_json::to_vec(&preferences)?)
+                            })
+                            .is_ok()
+                    };
+                    if kept {
+                        let _ = core.change(
+                            &catalog,
+                            control::Change::Appearance { theme: Default::default() },
+                        );
+                    }
+                }
                 let mut last_poll = std::time::Instant::now();
                 let mut last_scan = std::time::Instant::now();
                 let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
@@ -136,13 +160,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Ok(cmd @ (Command::Preferences { .. }
                         | Command::AutoCheck { .. }
-                        | Command::Tray { .. })) => {
+                        | Command::Tray { .. }
+                        | Command::Theme { .. })) => {
                             match cmd {
                                 Command::Preferences { list, alphabetical } => {
                                     preferences.list = list;
                                     preferences.alphabetical = alphabetical
                                 }
                                 Command::AutoCheck { enabled } => preferences.automatic = enabled,
+                                Command::Theme { theme } => preferences.theme = theme,
                                 Command::Tray { enabled } => {
                                     preferences.tray = enabled;
                                     crate::tray::set(enabled, target as isize, &tray_send);
@@ -498,8 +524,8 @@ impl Desktop {
             self.data["flow"] = f.clone();
             return;
         }
-        // The theme of native. is one setting of Core; every window follows it while it runs.
-        let mode = match update["core"]["settings"]["shared"]["theme"].as_str() {
+        // Hub's own theme: it is kept in Hub's preferences and no other application reads it.
+        let mode = match update["preferences"]["theme"].as_str() {
             Some("light") => ThemeMode::Light,
             Some("dark") => ThemeMode::Dark,
             _ => ThemeMode::System,
@@ -653,7 +679,24 @@ impl Desktop {
             cx.notify();
         }));
         if self.section == 0 {
-            let mut look = SettingsGroup::new("Оформление");
+            let own = self.data["preferences"]["theme"].as_str().unwrap_or("system");
+            let mut look = SettingsGroup::new("Оформление").row(
+                SettingsRow::new("Тема")
+                    .icon(Icon::PaintBrush)
+                    .description("Только для Hub")
+                    .control(group(
+                        [
+                            ("system", "Как в Windows"),
+                            ("light", "Светлая"),
+                            ("dark", "Тёмная"),
+                        ]
+                        .map(|(theme, label)| {
+                            Self::button(theme, label, json!({"cmd":"theme","theme":theme}), cx)
+                                .selected(own == theme)
+                        }),
+                        cx,
+                    )),
+            );
             if broken {
                 look = look.row(
                     Banner::new(
@@ -665,28 +708,6 @@ impl Desktop {
             } else {
                 let on = prefs["notifications"] == true;
                 look = look
-                    .row(
-                        SettingsRow::new("Тема")
-                            .icon(Icon::PaintBrush)
-                            .description("Общая для всех приложений native.")
-                            .control(group(
-                                [
-                                    ("system", "Как в Windows"),
-                                    ("light", "Светлая"),
-                                    ("dark", "Тёмная"),
-                                ]
-                                .map(|(theme, label)| {
-                                    Self::button(
-                                        theme,
-                                        label,
-                                        core(json!({"kind":"appearance","theme":theme})),
-                                        cx,
-                                    )
-                                    .selected(prefs["theme"] == theme)
-                                }),
-                                cx,
-                            )),
-                    )
                     .row(
                         SettingsRow::new("Уведомления")
                             .icon(Icon::Alert)
