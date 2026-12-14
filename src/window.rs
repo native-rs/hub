@@ -304,8 +304,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 let id = active.take().map(|(id, _)| id).unwrap_or_default();
                                 online.installed(ok);
                                 refresh = true;
-                                if let Some((program, arguments, executable)) =
-                                    replacing.take().filter(|_| ok)
+                                if let Some((program, arguments, executable)) = replacing
+                                    .take()
+                                    .filter(|_| {
+                                        ok && crate::versions::target(&catalog, &id).is_some_and(
+                                            |t| t.channel == crate::releases::Channel::Preview,
+                                        )
+                                    })
                                 {
                                     match std::process::Command::new(program).args(arguments).spawn()
                                     {
