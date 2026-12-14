@@ -91,7 +91,7 @@ pub struct Offer {
     #[serde(skip)]
     pub target: Target,
     #[serde(skip)]
-    asset: u64,
+    pub(crate) asset: u64,
     pub version: String,
     pub size: u64,
     pub migration: bool,
@@ -103,8 +103,12 @@ pub struct Offer {
 }
 fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
     let installed = number(&t.version).ok_or("Неизвестная версия")?;
-    // An installation from before Preview is replaced by the current build whatever its number.
-    let installed = if t.channel == Channel::Former { number("0.0.0").unwrap() } else { installed };
+    // An installation from before Preview/Rebuilt is replaced by the current build whatever its number.
+    let installed = if matches!(t.channel, Channel::Former | Channel::Legacy) {
+        number("0.0.0").unwrap()
+    } else {
+        installed
+    };
     let mut raw = vec![];
     source
         .take(MAX_META + 1)

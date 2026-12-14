@@ -232,13 +232,20 @@ fn package_in(hive: HKEY, folder: &Path) -> Option<String> {
     unsafe { RegCloseKey(root) };
     found
 }
-/// The uninstaller of an installation from before Preview, which the current build replaces.
+fn current_key(id: &str) -> Option<&'static str> {
+    match id {
+        "native.path" => Some("native.Path.Rebuilt.Preview"),
+        "native.hub" => Some("native.Hub.Preview"),
+        _ => preview_key(id),
+    }
+}
+/// The uninstaller of an installation from before Preview/Rebuilt, which the current build replaces.
 pub fn former(app: &Installation) -> Option<(std::path::PathBuf, Vec<String>)> {
-    let key = preview_key(&app.id)?;
+    let key = current_key(&app.id)?;
     if installed_version(&app.executable, key).is_some() {
         return None;
     }
-    uninstaller(app).filter(|(_, arguments)| !arguments.iter().any(|a| a == "/silent"))
+    uninstaller(app)
 }
 pub fn target(
     catalog: &native_contracts::runtime::Catalog,
@@ -250,7 +257,7 @@ pub fn target(
         let channel = if installed_version(&exe, "native.Hub.Preview").is_some() {
             Preview
         } else if installed_version(&exe, "native.Hub").is_some() {
-            Stable
+            Former
         } else {
             return None;
         };
@@ -269,8 +276,7 @@ pub fn target(
             {
                 Rebuilt
             }
-            "native.path" if installed_version(&app.executable, "native.Path.Preview.Local").is_some() => Preview,
-            "native.path" if installed_version(&app.executable, "native.Path").is_none() => Legacy,
+            "native.path" => Legacy,
             _ if preview_key(id)
                 .is_some_and(|key| installed_version(&app.executable, key).is_some()) =>
             {

@@ -110,6 +110,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 crate::tray::set(preferences.tray, target as isize, &tray_send);
                 let mut online = online::Online::new(prefs_path.with_file_name("updates"));
+                let mut startup_status = online.take_saved_outcome(env!("CARGO_PKG_VERSION")).map(
+                    |(done, total)| {
+                        if done == total {
+                            "Все обновления установлены"
+                        } else if done == 0 {
+                            "Обновления не установлены"
+                        } else {
+                            "Часть обновлений не установлена"
+                        }
+                    },
+                );
                 let mut core = control::Control::default();
                 core.sync(&catalog);
                 let mut last_poll = std::time::Instant::now();
@@ -126,8 +137,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         Duration::from_secs(2)
                     };
-                    let mut status = "";
-                    let mut refresh = match events.recv_timeout(delay) {
+                    let mut status = startup_status.take().unwrap_or("");
+                    let mut refresh = !status.is_empty()
+                        || match events.recv_timeout(delay) {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             if let Some(id) = core.pressed() {
@@ -315,7 +327,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     .take()
                                     .filter(|(.., old_exe)| {
                                         ok && crate::versions::target(&catalog, &id).is_some_and(
-                                            |t| t.channel == crate::releases::Channel::Preview,
+                                            |t| {
+                                                matches!(
+                                                    t.channel,
+                                                    crate::releases::Channel::Preview
+                                                        | crate::releases::Channel::Rebuilt
+                                                )
+                                            },
                                         ) && catalog.find(&id).is_some_and(|new_app| {
                                             new_app
                                                 .executable
@@ -361,8 +379,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if online.queued() {
                             refresh = true;
                         }
-                        if let Some(started) = online.step(&catalog) {
-                            active = Some(started);
+                        if let Some((id, child, old)) = online.step(&catalog) {
+                            replacing = old;
+                            if id == ID {
+                                crate::tray::quit(target as isize);
+                            }
+                            active = Some((id, child));
                         }
                         if let Some((done, total)) = online.outcome() {
                             status = if done == total {
@@ -939,7 +961,7 @@ impl Desktop {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(id, o)| *id != ID && o["fresh"] != true && o["migration"] != true)
+            .filter(|(_, o)| o["fresh"] != true)
             .count();
         let mut commands = vec![
             BarCommand::new(Icon::ArrowSync, "Проверить")
