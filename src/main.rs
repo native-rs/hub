@@ -11,9 +11,6 @@ mod catalog;
 #[cfg(windows)]
 mod control;
 #[cfg(windows)]
-#[path = "../vendor/native-desktop/mod.rs"]
-mod desktop;
-#[cfg(windows)]
 mod online;
 #[cfg(any(windows, test))]
 mod packages;

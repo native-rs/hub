@@ -1,6 +1,16 @@
 use super::*;
-use crate::desktop::{self, Desktop};
-use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Entity, IntoElement, KeyDownEvent, Render, SharedString,
+    Subscription, Window, prelude::*,
+};
+use native_ui::gpui_kit::{
+    Badge, Banner, Button, Command as BarCommand, CommandBar, Dialog, Frame, InputEvent,
+    InputState, List, ListRow, Loading, MenuItem, NativeTheme, NavItem, Navigation, ProgressRow,
+    Scroll, SettingsGroup, SettingsPage, SettingsRow, Switch, TextField, WindowSpec, group, init,
+    open_window,
+};
+use native_ui::{Icon, Profile, ThemeMode};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use native_bridge::instance::SingleInstance;
 use serde_json::{Value, json};
 use std::{ptr::null, sync::mpsc, time::Duration};
@@ -46,10 +56,6 @@ fn initial_size() -> (f32, f32) {
     fit_window((rect.right - rect.left) as f32 / scale, (rect.bottom - rect.top) as f32 / scale)
 }
 
-fn columns(width: f32, rail: f32) -> usize {
-    ((width - rail - 24.) / 264.).floor().clamp(1., 4.) as usize
-}
-
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _guard = match SingleInstance::acquire(&ID[7..]) {
         Ok(g) => g,
@@ -71,12 +77,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let _ = native_bridge::host::serve(false);
         });
     }
-    desktop::open(
-        "native. / Hub",
+    open(
         initial_size(),
-        (600., 414.),
-        false,
-        "Поиск по каталогу",
         Box::new(move |target| {
             let (send, events) = mpsc::sync_channel::<Command>(32);
             let (publish, updates) = async_channel::bounded::<Value>(8);
@@ -367,23 +369,22 @@ fn flow_label(c: &Catalog) -> Option<String> {
     Some(label.to_owned())
 }
 
-use native_ui::{Icon, gpui_kit::gpui_rgb};
 fn product_icon(id: &str) -> Icon {
     match id {
         "native.hub" => Icon::Home,
-        "native.disk" => Icon::Filter,
+        "native.disk" => Icon::DataPie,
         "native.path" => Icon::Folder,
         "native.srez" => Icon::Cut,
-        "native.clip" => Icon::Paste,
-        "native.flow" => Icon::Copy,
-        "native.pack" => Icon::Save,
+        "native.clip" => Icon::ClipboardPaste,
+        "native.flow" => Icon::ArrowSwap,
+        "native.pack" => Icon::Archive,
         "native.run" => Icon::Play,
         "native.find" => Icon::Search,
-        "native.peek" => Icon::View,
+        "native.peek" => Icon::Eye,
         "native.note" => Icon::Edit,
         "native.clean" => Icon::Delete,
         "native.dock" => Icon::Pin,
-        _ => Icon::Menu,
+        _ => Icon::Grid,
     }
 }
 fn text(v: &Value) -> String {
@@ -393,8 +394,94 @@ fn core(change: Value) -> Value {
     json!({"cmd":"core","change":change})
 }
 use super::catalog::products;
+
+type SendAction = Box<dyn Fn(Value)>;
+type Updates = async_channel::Receiver<Value>;
+type Start = Box<dyn FnOnce(usize) -> (SendAction, Updates)>;
+
+/// The pages of the sidebar; Settings lives in its footer.
+const PAGES: [(&str, &str, Icon); 4] = [
+    ("main", "Каталог", Icon::Home),
+    ("installed", "Установлено", Icon::Checkmark),
+    ("links", "Связи", Icon::Link),
+    ("updates", "Обновления", Icon::ArrowDownload),
+];
+
+/// The Hub window. Workers publish state over channels; render() does no IO.
+pub(crate) struct Desktop {
+    data: Value,
+    local: Value,
+    query: Entity<InputState>,
+    page: String,
+    search: String,
+    section: usize,
+    selected: Vec<usize>,
+    send: SendAction,
+    hwnd: usize,
+    _subscription: Subscription,
+}
+
+fn open(size: (f32, f32), start: Start) {
+    gpui_platform::application().run(move |cx: &mut App| {
+        init(Profile::DEFAULT, cx);
+        open_window(
+            WindowSpec::new("native. / Hub", size.0, size.1).min_size(600., 414.),
+            cx,
+            move |w, cx| Desktop::new(start, w, cx),
+        );
+    });
+}
+
+/// A row of a catalog page: the row, the commands of its buttons, the entries of its menu.
+type Product = (ListRow, Vec<Value>, Vec<(&'static str, Icon, Value)>);
+
 impl Desktop {
-    pub(crate) fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
+    fn new(start: Start, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hwnd = match HasWindowHandle::window_handle(w)
+            .expect("native window handle")
+            .as_raw()
+        {
+            RawWindowHandle::Win32(win) => win.hwnd.get() as usize,
+            _ => unreachable!(),
+        };
+        let query = cx.new(|cx| InputState::new("Поиск по каталогу", cx));
+        query.update(cx, |v, cx| v.focus(w, cx));
+        let subscription = cx.subscribe(&query, |this: &mut Self, q, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                this.search = q.read(cx).value().to_string();
+                this.selected.clear();
+                cx.notify();
+            }
+        });
+        let (send, events) = start(hwnd);
+        cx.spawn_in(w, async move |view, cx| {
+            while let Ok(update) = events.recv().await {
+                if view
+                    .update_in(cx, |this, w, cx| {
+                        this.receive(update, w, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self {
+            data: json!({}),
+            local: json!({}),
+            query,
+            page: "main".into(),
+            search: String::new(),
+            section: 0,
+            selected: Vec::new(),
+            send,
+            hwnd,
+            _subscription: subscription,
+        }
+    }
+    fn receive(&mut self, update: Value, w: &mut Window, cx: &mut Context<Self>) {
         if self.local["closing"].is_null() {
             self.local["closing"] = true.into();
             let hwnd = self.hwnd as isize;
@@ -411,14 +498,21 @@ impl Desktop {
             self.data["flow"] = f.clone();
             return;
         }
-        self.theme_name = update["core"]["settings"]["shared"]["theme"]
-            .as_str()
-            .unwrap_or("system")
-            .into();
+        // The theme of native. is one setting of Core; every window follows it while it runs.
+        let mode = match update["core"]["settings"]["shared"]["theme"].as_str() {
+            Some("light") => ThemeMode::Light,
+            Some("dark") => ThemeMode::Dark,
+            _ => ThemeMode::System,
+        };
+        let mut profile = NativeTheme::get(cx).profile;
+        if profile.mode != mode {
+            profile.mode = mode;
+            NativeTheme::set_profile(profile, cx);
+        }
         self.local["catalog"] = Value::Array(products(&update));
         self.data = update;
     }
-    pub(crate) fn act(&mut self, a: Value, w: &mut Window, cx: &mut Context<Self>) {
+    fn act(&mut self, a: Value, w: &mut Window, cx: &mut Context<Self>) {
         match a["ui"].as_str() {
             Some("download") => {
                 self.act(json!({"ui":"page","page":"updates"}), w, cx);
@@ -429,32 +523,19 @@ impl Desktop {
                 self.local["detail"] = Value::Null;
                 self.local["key"] = Value::Null;
                 self.local["confirm"] = Value::Null;
-                self.reset(w, cx);
-                if matches!(self.page.as_str(), "core" | "updates") {
-                    w.focus(&self.focus, cx);
-                }
+                self.clear_search(w, cx);
             }
-            Some("detail") => {
-                self.local["detail"] = a["id"].clone();
-                w.focus(&self.focus, cx);
-            }
-            Some("key") => {
-                self.local["key"] = a["id"].clone();
-                w.focus(&self.focus, cx);
-            }
+            Some("detail") => self.local["detail"] = a["id"].clone(),
+            Some("key") => self.local["key"] = a["id"].clone(),
             Some("ask") => {
                 self.local["confirm"] = a["action"].clone();
                 self.local["migration"] = a["migration"].clone();
-                w.focus(&self.focus, cx);
             }
             Some("dismiss") => {
                 if self.local["confirm"].is_null() {
                     self.local["detail"] = Value::Null;
                 } else {
                     self.local["confirm"] = Value::Null;
-                }
-                if self.local["detail"].is_null() && !matches!(self.page.as_str(), "core" | "updates") {
-                    self.query.update(cx, |v, cx| v.focus(w, cx));
                 }
             }
             Some("accept") => {
@@ -468,13 +549,18 @@ impl Desktop {
             _ => {}
         }
     }
-    pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+    fn clear_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.search.clear();
+        self.selected.clear();
+        self.query.update(cx, |v, cx| v.set_value("", w, cx));
+    }
+    fn searchable(&self) -> bool {
+        !matches!(self.page.as_str(), "core" | "updates")
+    }
+    fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = e.keystroke.key.as_str();
-        if !self.local["confirm"].is_null() || !self.local["detail"].is_null() {
-            if k == "escape" {
-                self.act(json!({"ui":"dismiss"}), w, cx);
-            }
-            cx.stop_propagation();
+        if e.keystroke.modifiers.control && k == "f" && self.searchable() {
+            self.query.update(cx, |q, cx| q.focus(w, cx));
             return;
         }
         if e.keystroke.modifiers.control && k == "4" {
@@ -496,159 +582,270 @@ impl Desktop {
             (self.send)(core(json!({"kind":"shortcut","id":id,"key":key})));
             self.local["key"] = Value::Null;
         } else if k == "escape" {
-            self.local["confirm"] = Value::Null;
-            self.local["detail"] = Value::Null;
-            self.reset(w, cx)
+            self.clear_search(w, cx)
         } else if k == "f5" {
-            (self.send)(json!({"cmd":if self.page == "updates" { "check_updates" } else { "refresh" }}))
+            (self.send)(
+                json!({"cmd":if self.page == "updates" { "check_updates" } else { "refresh" }}),
+            )
         }
     }
-    fn settings(&self, cx: &mut Context<Self>) -> Div {
-        let c = &self.data["core"];
-        let settings = &c["settings"];
-        let prefs = &settings["shared"];
-        let mut theme = self
-            .item()
-            .flex_wrap()
-            .child(self.labels("Оформление", "Общая тема native."));
-        let mut list = div();
-        if c["broken"] == true {
-            list = list.child(
-                self.item()
-                    .child("Не удаётся прочитать профиль Core. Настройки сохранены."),
-            );
-        } else {
-            for (t, l) in [
-                ("system", "Системное"),
-                ("light", "Светлое"),
-                ("dark", "Тёмное"),
-            ] {
-                theme = theme.child(self.button(
-                    t,
-                    l,
-                    prefs["theme"] == t,
-                    core(json!({"kind":"appearance","theme":t})),
-                    cx,
-                ));
-            }
-            let on = prefs["notifications"] == true;
-            list = list.child(theme).child(
-                self.item()
-                    .child(self.labels("Уведомления", "Сообщения о выполненных действиях"))
-                    .child(self.theme.toggle_switch(on, Default::default()).id("notifications").cursor_pointer()
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.act(core(json!({"kind":"notifications","enabled":!on})), w, cx);
-                            cx.notify();
-                        }))),
-            );
-        }
-        let tray = self.data["preferences"]["tray"] == true;
-        list = list.child(
-            self.item()
-                .child(self.labels(
-                    "Значок native. в области уведомлений",
-                    "Один значок на все приложения. Hub остаётся в фоне после закрытия окна",
-                ))
-                .child(self.theme.toggle_switch(tray, Default::default()).id("tray").cursor_pointer()
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.act(json!({"cmd":"tray","enabled":!tray}), w, cx);
-                        cx.notify();
-                    }))),
-        );
-        list = list.child(self.item().child(self.labels(
-            "Запуск при входе и горячие клавиши",
-            "Ctrl + Alt + клавиша работает, пока запущен Hub",
-        )));
-        let hub = json!({"name":"Hub","id":ID});
-        for p in std::iter::once(&hub).chain(
-            self.local["catalog"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| p["app"].is_object()),
-        ) {
-            let id = text(&p["id"]);
-            let key = settings["shortcuts"][&id].as_str();
-            let picking = self.local["key"] == id;
-            let busy = key.is_some()
-                && !c["active"]
-                    .as_array()
-                    .is_some_and(|ids| ids.contains(&p["id"]));
-            let mut row = self
-                .item()
-                .flex_wrap()
-                .child(self.theme.icon(product_icon(&id)))
-                .child(self.labels(
-                    text(&p["name"]),
-                    if picking {
-                        "A–Z, 0–9   ·   Del снять   ·   Esc отменить"
-                    } else if busy {
-                        "Сочетание недоступно"
-                    } else if id == "native.clip" {
-                        "Запуск в фоне"
-                    } else {
-                        &id
-                    },
-                ));
-            if id != ID && c["broken"] != true && (p["app"]["enabled"] == true || key.is_some()) {
-                row = row.child(self.button(
-                    format!("key-{id}"),
-                    if picking {
-                        "Нажмите клавишу".into()
-                    } else if let Some(k) = key {
-                        format!("Ctrl + Alt + {k}")
-                    } else {
-                        "Назначить".into()
-                    },
-                    picking,
-                    json!({"ui":"key","id":id}),
-                    cx,
-                ));
-            }
-            if let Some(on) = c["startup"][&id].as_bool() {
-                row = row.child(self.button(
-                    format!("start-{id}"),
-                    if on {
-                        "Автозапуск вкл."
-                    } else {
-                        "Автозапуск выкл."
-                    },
-                    on,
-                    core(json!({"kind":"startup","id":id,"enabled":!on})),
-                    cx,
-                ))
-            } else {
-                row = row.child(self.caption("Автозапуск недоступен"))
-            }
-            list = list.child(row);
-        }
-        list.child(self.item().child(self.caption(format!(
-            "Пропущено записей SDK · {}",
-            self.data["rejected"].as_u64().unwrap_or_default()
-        ))))
+    /// A handler that performs `action`.
+    fn on(
+        action: Value,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &ClickEvent, w, cx| {
+            this.act(action.clone(), w, cx);
+            cx.notify();
+        })
+    }
+    fn button(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: Value,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id.into(), label).on_click(Self::on(action, cx))
     }
     fn display_name(&self, id: &str) -> String {
-        if id == ID { return "Hub".into(); }
-        self.local["catalog"].as_array().into_iter().flatten()
+        if id == ID {
+            return "Hub".into();
+        }
+        self.local["catalog"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .find(|app| app["id"] == id)
             .map(|app| text(&app["name"]))
             .unwrap_or_else(|| id.trim_start_matches("native.").to_owned())
     }
-    fn online_panel(&self, cx: &mut Context<Self>) -> Div {
+    fn settings(&self, cx: &mut Context<Self>) -> SettingsPage {
+        let c = &self.data["core"];
+        let settings = &c["settings"];
+        let prefs = &settings["shared"];
+        let broken = c["broken"] == true;
+        let page = SettingsPage::new(
+            "settings",
+            vec![
+                NavItem::new(Icon::Options, "Общие"),
+                NavItem::new(Icon::Keyboard, "Запуск и клавиши"),
+            ],
+            self.section,
+            if self.section == 0 {
+                "Общие"
+            } else {
+                "Запуск и клавиши"
+            },
+        )
+        .on_section(cx.listener(|this, section: &usize, _, cx| {
+            this.section = *section;
+            this.local["key"] = Value::Null;
+            cx.notify();
+        }));
+        if self.section == 0 {
+            let mut look = SettingsGroup::new("Оформление");
+            if broken {
+                look = look.row(
+                    Banner::new(
+                        "core-broken",
+                        "Не удаётся прочитать профиль Core. Настройки сохранены.",
+                    )
+                    .error(),
+                );
+            } else {
+                let on = prefs["notifications"] == true;
+                look = look
+                    .row(
+                        SettingsRow::new("Тема")
+                            .icon(Icon::PaintBrush)
+                            .description("Общая для всех приложений native.")
+                            .control(group(
+                                [
+                                    ("system", "Как в Windows"),
+                                    ("light", "Светлая"),
+                                    ("dark", "Тёмная"),
+                                ]
+                                .map(|(theme, label)| {
+                                    Self::button(
+                                        theme,
+                                        label,
+                                        core(json!({"kind":"appearance","theme":theme})),
+                                        cx,
+                                    )
+                                    .selected(prefs["theme"] == theme)
+                                }),
+                                cx,
+                            )),
+                    )
+                    .row(
+                        SettingsRow::new("Уведомления")
+                            .icon(Icon::Alert)
+                            .description("Сообщения о выполненных действиях")
+                            .control(Switch::new("notifications", on).on_toggle(cx.listener(
+                                |this, on: &bool, w, cx| {
+                                    this.act(
+                                        core(json!({"kind":"notifications","enabled":on})),
+                                        w,
+                                        cx,
+                                    );
+                                    cx.notify();
+                                },
+                            ))),
+                    );
+            }
+            let tray = self.data["preferences"]["tray"] == true;
+            page.group(look).group(
+                SettingsGroup::new("Hub")
+                    .row(
+                        SettingsRow::new("Значок native. в области уведомлений")
+                            .icon(Icon::Pin)
+                            .description(
+                                "Один значок на все приложения. Hub остаётся в фоне после закрытия окна",
+                            )
+                            .control(Switch::new("tray", tray).on_toggle(cx.listener(
+                                |this, on: &bool, w, cx| {
+                                    this.act(json!({"cmd":"tray","enabled":on}), w, cx);
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+                    .row(
+                        SettingsRow::new("Пропущено записей SDK")
+                            .icon(Icon::Info)
+                            .description("Манифесты приложений, которые Hub не смог прочитать")
+                            .control(Badge::new(
+                                self.data["rejected"].as_u64().unwrap_or_default().to_string(),
+                            )),
+                    ),
+            )
+        } else {
+            let mut apps = SettingsGroup::new("Ctrl + Alt + клавиша работает, пока запущен Hub");
+            let hub = json!({"name":"Hub","id":ID});
+            for p in std::iter::once(&hub).chain(
+                self.local["catalog"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| p["app"].is_object()),
+            ) {
+                let id = text(&p["id"]);
+                let key = settings["shortcuts"][&id].as_str();
+                let picking = self.local["key"] == id;
+                let busy = key.is_some()
+                    && !c["active"]
+                        .as_array()
+                        .is_some_and(|ids| ids.contains(&p["id"]));
+                let mut controls: Vec<AnyElement> = Vec::new();
+                if id != ID && !broken && (p["app"]["enabled"] == true || key.is_some()) {
+                    controls.push(
+                        Self::button(
+                            format!("key-{id}"),
+                            if picking {
+                                "Нажмите клавишу".into()
+                            } else if let Some(k) = key {
+                                format!("Ctrl + Alt + {k}")
+                            } else {
+                                "Назначить клавишу".into()
+                            },
+                            json!({"ui":"key","id":id}),
+                            cx,
+                        )
+                        .selected(picking)
+                        .into_any_element(),
+                    );
+                }
+                let startup = c["startup"][&id].as_bool();
+                if let Some(on) = startup {
+                    let id = id.clone();
+                    controls.push(
+                        Switch::new(SharedString::from(format!("start-{id}")), on)
+                            .labels("Автозапуск", "Автозапуск")
+                            .on_toggle(cx.listener(move |this, on: &bool, w, cx| {
+                                this.act(
+                                    core(json!({"kind":"startup","id":id,"enabled":on})),
+                                    w,
+                                    cx,
+                                );
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                apps = apps.row(
+                    SettingsRow::new(text(&p["name"]))
+                        .icon(product_icon(&id))
+                        .description(if picking {
+                            "A–Z, 0–9   ·   Del снять   ·   Esc отменить".to_owned()
+                        } else if busy {
+                            "Сочетание недоступно".to_owned()
+                        } else if startup.is_none() {
+                            "Автозапуск недоступен".to_owned()
+                        } else if id == "native.clip" {
+                            "Запуск в фоне".to_owned()
+                        } else {
+                            id.clone()
+                        })
+                        .control(group(controls, cx)),
+                );
+            }
+            page.group(apps)
+        }
+    }
+    fn update_commands(&self, cx: &mut Context<Self>) -> CommandBar {
+        let s = &self.data["online"];
+        let queued = s["queue"].as_array().is_some_and(|q| !q.is_empty());
+        let busy = !s["downloading"].is_null()
+            || !s["ready"].is_null()
+            || !self.data["installing"].is_null()
+            || queued
+            || s["checking"] == true;
+        let batch = s["offers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(id, o)| *id != ID && o["fresh"] != true && o["migration"] != true)
+            .count();
+        let mut commands = vec![
+            BarCommand::new(Icon::ArrowSync, "Проверить")
+                .disabled(busy)
+                .on_click(Self::on(json!({"cmd":"check_updates"}), cx)),
+            BarCommand::new(Icon::ArrowDownload, "Обновить всё")
+                .disabled(busy || batch == 0)
+                .on_click(Self::on(json!({"cmd":"update_all"}), cx)),
+        ];
+        if queued {
+            commands.push(
+                BarCommand::new(Icon::Dismiss, "Остановить")
+                    .separated()
+                    .on_click(Self::on(json!({"cmd":"cancel_download"}), cx)),
+            );
+        }
+        CommandBar::new("update-commands", commands)
+    }
+    fn online_panel(&self, cx: &mut Context<Self>) -> Scroll {
         let s = &self.data["online"];
         let auto = self.data["preferences"]["automatic"] == true;
         let checking = s["checking"] == true;
-        let queue: Vec<String> = s["queue"].as_array().into_iter().flatten().map(text).collect();
+        let queue: Vec<String> = s["queue"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(text)
+            .collect();
         let queued = !queue.is_empty();
-        let busy = !s["downloading"].is_null() || !s["ready"].is_null()
-            || !self.data["installing"].is_null() || queued;
+        let busy = !s["downloading"].is_null()
+            || !s["ready"].is_null()
+            || !self.data["installing"].is_null()
+            || queued;
         let count = update_count(&self.data);
-        let batch = s["offers"].as_object().into_iter().flatten()
-            .filter(|(id, o)| *id != ID && o["fresh"] != true && o["migration"] != true).count();
         let errors = s["issues"].as_object().is_some_and(|o| !o.is_empty());
         let summary = if queued {
             let total = s["total"].as_u64().unwrap_or_default() as usize;
-            format!("Обновляем {} из {total}   ·   {}", total + 1 - queue.len().min(total), self.display_name(&queue[0]))
+            format!(
+                "Обновляем {} из {total}   ·   {}",
+                total + 1 - queue.len().min(total),
+                self.display_name(&queue[0])
+            )
         } else if checking {
             "Проверяем версии на GitHub…".to_string()
         } else if count > 0 {
@@ -660,41 +857,11 @@ impl Desktop {
         } else {
             "Hub и приложения каталога".to_string()
         };
-        let mut row = self.item().py(px(14.)).child(self.theme.icon(Icon::Download))
-            .child(self.labels(summary, if queued { "Без мастеров установки, по одному" } else { "Актуальные выпуски на GitHub" }));
-        if queued {
-            row = row.child(self.button("stop-all", "Остановить", false, json!({"cmd":"cancel_download"}), cx));
-        } else if !checking && !busy {
-            if batch > 0 {
-                row = row.child(self.button("update-all", "Обновить всё", true, json!({"cmd":"update_all"}), cx));
-            }
-            row = row.child(self.button("check", "Проверить", batch == 0, json!({"cmd":"check_updates"}), cx));
-        }
-        let mut pane = div().child(row).child(
-            self.item().py(px(12.))
-                .child(self.labels("Автопроверка", "При запуске и каждые 6 часов"))
-                .child(self.theme.toggle_switch(auto, Default::default()).id("auto").cursor_pointer()
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.act(json!({"cmd":"auto_check","enabled":!auto}), w, cx);
-                        cx.notify();
-                    }))),
-        );
+        let mut pane = Scroll::new("updates");
         if let Some(err) = s["error"].as_str() {
-            pane = pane.child(self.item().child(err.to_owned()));
+            pane = pane.child(Banner::new("update-error", err.to_owned()).error());
         }
-        if let Some(issues) = s["issues"].as_object() {
-            let mut shown = std::collections::BTreeSet::new();
-            for (id, err) in issues {
-                let reason = text(err);
-                if crate::releases::blocks_remaining_checks(&reason) {
-                    if shown.insert(reason.clone()) {
-                        pane = pane.child(self.item().child(reason));
-                    }
-                } else {
-                    pane = pane.child(self.item().child(self.labels(self.display_name(id), reason)));
-                }
-            }
-        }
+        let mut offers = SettingsGroup::new(summary);
         for (id, o) in s["offers"].as_object().into_iter().flatten() {
             if o["fresh"] == true && s["ready"] != *id && s["downloading"] != *id {
                 continue;
@@ -702,64 +869,123 @@ impl Desktop {
             let version = &o["version"];
             let ready = s["ready"] == *id;
             let downloading = s["downloading"] == *id;
-            let mut row = self
-                .item()
-                .flex_wrap()
-                .child(self.theme.icon(product_icon(id)))
-                .child(self.labels(
-                    if let Some(current) = self.data["versions"][id.as_str()].as_str().filter(|_| o["fresh"] != true) {
-                        format!("{}   ·   {current} → {}", self.display_name(id), text(version))
-                    } else if id == ID {
-                        format!("Hub   ·   {} → {}", env!("CARGO_PKG_VERSION"), text(version))
-                    } else {
-                        format!("{}   ·   {}", self.display_name(id), text(version))
-                    },
-                    if self.data["installing"] == *id {
-                        "Установка…".into()
-                    } else if let Some(reason) = s["failures"][id.as_str()].as_str() {
-                        format!("Не обновлено: {reason}")
-                    } else if queued && queue.contains(id) && !downloading {
-                        "В очереди".into()
-                    } else if ready {
-                        "SHA-256 проверен".into()
-                    } else if downloading {
-                        format!("Загрузка   {} %", s["percent"])
-                    } else {
-                        format!("{:.1} МиБ", o["size"].as_f64().unwrap_or(0.) / 1048576.)
-                    },
-                ));
-            let (label, cmd) = if downloading {
-                ("Отменить", json!({"cmd":"cancel_download"}))
-            } else if ready {
-                (
-                    "Установить",
-                    json!({"ui":"ask","migration":o["migration"],"action":{"cmd":"apply","id":id,"version":version}}),
+            let title = if let Some(current) = self.data["versions"][id.as_str()]
+                .as_str()
+                .filter(|_| o["fresh"] != true)
+            {
+                format!(
+                    "{}   ·   {current} → {}",
+                    self.display_name(id),
+                    text(version)
+                )
+            } else if id == ID {
+                format!(
+                    "Hub   ·   {} → {}",
+                    env!("CARGO_PKG_VERSION"),
+                    text(version)
                 )
             } else {
-                (
-                    "Загрузить",
-                    json!({"cmd":"download","id":id,"version":version}),
-                )
+                format!("{}   ·   {}", self.display_name(id), text(version))
             };
-            if !queued && (!busy || ready || downloading) {
-                row = row.child(self.button(format!("offer-{id}"), label, true, cmd, cx));
+            if downloading {
+                let percent = s["percent"].as_f64().unwrap_or_default() as f32;
+                offers = offers.row(
+                    ProgressRow::new(
+                        SharedString::from(format!("progress-{id}")),
+                        title,
+                        Some(percent / 100.),
+                    )
+                    .value(format!("{percent:.0} %"))
+                    .action(
+                        Icon::Dismiss,
+                        "Отменить",
+                        Self::on(json!({"cmd":"cancel_download"}), cx),
+                    ),
+                );
+                continue;
+            }
+            let state = if self.data["installing"] == *id {
+                "Установка…".into()
+            } else if let Some(reason) = s["failures"][id.as_str()].as_str() {
+                format!("Не обновлено: {reason}")
+            } else if queued && queue.contains(id) {
+                "В очереди".into()
+            } else if ready {
+                "SHA-256 проверен".into()
+            } else {
+                format!("{:.1} МиБ", o["size"].as_f64().unwrap_or(0.) / 1048576.)
+            };
+            let mut controls = Vec::new();
+            if !queued && (!busy || ready) {
+                let (label, cmd) = if ready {
+                    (
+                        "Установить",
+                        json!({"ui":"ask","migration":o["migration"],"action":{"cmd":"apply","id":id,"version":version}}),
+                    )
+                } else {
+                    (
+                        "Загрузить",
+                        json!({"cmd":"download","id":id,"version":version}),
+                    )
+                };
+                controls.push(Self::button(format!("offer-{id}"), label, cmd, cx).primary());
             }
             if ready && !queued {
-                row = row.child(self.button(format!("cancel-{id}"), "Отменить", false, json!({"cmd":"cancel_download"}), cx));
+                controls.push(Self::button(
+                    format!("cancel-{id}"),
+                    "Отменить",
+                    json!({"cmd":"cancel_download"}),
+                    cx,
+                ));
             }
-            pane = pane.child(row);
-            if downloading {
-                pane = pane.child(self.theme.progress(s["percent"].as_f64().unwrap_or_default() as f32 / 100.));
-            }
+            offers = offers.row(
+                SettingsRow::new(title)
+                    .icon(product_icon(id))
+                    .description(state)
+                    .control(group(controls, cx)),
+            );
         }
-        pane
+        pane = pane.child(offers);
+        if let Some(issues) = s["issues"].as_object().filter(|o| !o.is_empty()) {
+            let mut failed = SettingsGroup::new("Не удалось проверить");
+            let mut shown = std::collections::BTreeSet::new();
+            for (id, err) in issues {
+                let reason = text(err);
+                if crate::releases::blocks_remaining_checks(&reason) {
+                    if shown.insert(reason.clone()) {
+                        failed = failed.row(SettingsRow::new(reason).icon(Icon::Warning));
+                    }
+                } else {
+                    failed = failed.row(
+                        SettingsRow::new(self.display_name(id))
+                            .icon(product_icon(id))
+                            .description(reason),
+                    );
+                }
+            }
+            pane = pane.child(failed);
+        }
+        pane.child(
+            SettingsGroup::new("Проверка").row(
+                SettingsRow::new("Проверять автоматически")
+                    .icon(Icon::Clock)
+                    .description("При запуске и каждые 6 часов, по актуальным выпускам на GitHub")
+                    .control(Switch::new("auto", auto).on_toggle(cx.listener(
+                        |this, on: &bool, w, cx| {
+                            this.act(json!({"cmd":"auto_check","enabled":on}), w, cx);
+                            cx.notify();
+                        },
+                    ))),
+            ),
+        )
     }
-    fn product(&self, p: &Value, grid: bool, cx: &mut Context<Self>) -> Div {
+    fn product(&self, p: &Value) -> Product {
         let id = text(&p["id"]);
         let a = &p["app"];
+        let online = &self.data["online"];
         let installed = a.is_object();
         let enabled = a["enabled"] == true;
-        let remote = &self.data["online"]["offers"][&id];
+        let remote = &online["offers"][&id];
         let version = if installed {
             &self.data["versions"][&id]
         } else if remote.is_object() {
@@ -768,12 +994,16 @@ impl Desktop {
             &Value::Null
         };
         let badge = if installed {
-            if enabled { "Установлено" } else { "Связь отключена" }
+            if enabled {
+                "Установлено"
+            } else {
+                "Связь отключена"
+            }
         } else if remote.is_object() {
             "Preview"
         } else if p["planned"] == true {
             "В планах"
-        } else if self.data["online"]["checking"] == true {
+        } else if online["checking"] == true {
             "Проверка…"
         } else {
             "Нет установщика"
@@ -783,382 +1013,324 @@ impl Desktop {
         } else {
             text(&p["help"])
         };
-        let title = self
-            .row(
-                format!("detail-{id}"),
-                false,
-                json!({"ui":"detail","id":id}),
-                cx,
-            )
-            .when(!grid, |d| d.flex_1())
-            .w_full().min_w_0().px(px(6.)).py(px(6.))
-            .child(div().size(px(36.)).flex_shrink_0().flex().items_center().justify_center()
-                .rounded(px(8.)).bg(gpui_rgb(self.theme.tokens.colors.canvas))
-                .child(self.theme.icon(product_icon(&id)).text_size(px(18.))))
-            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.))
-                .child(div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(text(&p["name"])))
-                .child(self.caption(sub)));
-        let mut ops = div().flex().flex_wrap().items_center().gap(px(4.));
-        if self.page == "links" {
-            if installed {
-                ops = ops.child(self.button(
-                    format!("link-{id}"),
-                    if enabled {
-                        "Отключить"
-                    } else {
-                        "Подключить"
-                    },
-                    !enabled,
-                    json!({"cmd":"link","id":id,"enabled":!enabled}),
-                    cx,
-                ));
-            }
-        } else if enabled {
-            ops = ops.child(self.button(
-                format!("open-{id}"),
-                "Открыть",
-                false,
-                json!({"cmd":"open","id":id}),
-                cx,
-            ));
-        }
-        let can_install = self.page != "links" && self.data["installing"].is_null()
-            && self.data["online"]["downloading"].is_null()
-            && self.data["online"]["ready"].is_null()
-            && self.data["online"]["queue"].as_array().is_none_or(|q| q.is_empty());
-        if can_install && remote.is_object() {
-            ops = ops.child(self.button(format!("get-{id}"),
-                if installed { "Обновить" } else { "Загрузить" }, true,
-                json!({"ui":"download","id":id,"version":remote["version"]}), cx));
-        } else if self.page != "links" && remote.is_object() && self.data["installing"].is_null()
-            && self.data["online"]["queue"].as_array().is_none_or(|q| q.is_empty())
-            && self.data["online"]["ready"] == id {
-            // The download started here, so finish it here instead of on the Updates page.
-            ops = ops.child(self.button(format!("apply-{id}"),
-                if installed { "Обновить" } else { "Установить" }, true,
-                json!({"ui":"ask","migration":remote["migration"],"action":{"cmd":"apply","id":id,"version":remote["version"]}}), cx));
-        }
         let note = if self.data["installing"] == id {
             "Идёт установка".into()
-        } else if self.data["online"]["downloading"] == id {
-            format!("Загрузка   {} %", self.data["online"]["percent"])
+        } else if online["downloading"] == id {
+            format!("Загрузка   {} %", online["percent"])
+        } else if version.is_string() {
+            format!("{badge}  {}", text(version))
         } else {
-            if version.is_string() { format!("{badge}  {}", text(version)) } else { badge.into() }
+            badge.into()
         };
-        let card = div()
-            .p(px(10.)).w_full().bg(gpui_rgb(self.theme.tokens.colors.paper))
-            .min_w_0()
-            .border_1()
-            .border_color(gpui_rgb(self.theme.tokens.colors.rule))
-            .rounded(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .when(grid, |s| s.flex_col())
-                    .gap(px(8.))
-                    .child(title)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .justify_between()
-                            .gap(px(6.))
-                            .min_h(px(30.)).px(px(6.))
-                            .child(self.caption(note))
-                            .child(ops),
-                    ),
-            );
-        card
+        let mut row = ListRow::new(text(&p["name"]))
+            .icon(product_icon(&id))
+            .subtitle(sub)
+            .detail(note);
+        let mut buttons = Vec::new();
+        let idle = self.data["installing"].is_null()
+            && online["queue"].as_array().is_none_or(|q| q.is_empty());
+        if self.page == "links" {
+            if installed {
+                row = row.button(
+                    if enabled { "Отключить" } else { "Подключить" },
+                    !enabled,
+                );
+                buttons.push(json!({"cmd":"link","id":id,"enabled":!enabled}));
+            }
+        } else {
+            if enabled {
+                row = row.button("Открыть", false);
+                buttons.push(json!({"cmd":"open","id":id}));
+            }
+            if remote.is_object() && idle {
+                if online["downloading"].is_null() && online["ready"].is_null() {
+                    row = row.button(if installed { "Обновить" } else { "Загрузить" }, true);
+                    buttons.push(json!({"ui":"download","id":id,"version":remote["version"]}));
+                } else if online["ready"] == id {
+                    // The download started here, so finish it here instead of on the Updates page.
+                    row = row.button(if installed { "Обновить" } else { "Установить" }, true);
+                    buttons.push(json!({"ui":"ask","migration":remote["migration"],"action":{"cmd":"apply","id":id,"version":remote["version"]}}));
+                }
+            }
+        }
+        let mut menu = vec![("О приложении", Icon::Info, json!({"ui":"detail","id":id}))];
+        if installed {
+            menu.push(("Открыть папку", Icon::FolderOpen, json!({"cmd":"folder","id":id})));
+            if enabled {
+                for action in a["actions"].as_array().into_iter().flatten() {
+                    match action.as_str() {
+                        Some("srez.capture.open") => {
+                            menu.push(("Сделать снимок", Icon::Camera, json!({"cmd":"capture"})));
+                            menu.push(("Настройки Среза", Icon::Settings, json!({"cmd":"settings"})));
+                        }
+                        Some("clip.history.pause") => {
+                            menu.push((
+                                "Приостановить историю",
+                                Icon::Pause,
+                                json!({"cmd":"pause","paused":true}),
+                            ));
+                            menu.push((
+                                "Возобновить историю",
+                                Icon::Play,
+                                json!({"cmd":"pause","paused":false}),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            menu.push((
+                if enabled {
+                    "Отключить связь"
+                } else {
+                    "Включить связь"
+                },
+                Icon::Link,
+                json!({"cmd":"link","id":id,"enabled":!enabled}),
+            ));
+        }
+        (row, buttons, menu)
     }
-
-    fn overlay(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
-        let c = self.theme.tokens.colors;
+    fn catalog(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(catalog) = self.local["catalog"].as_array() else {
+            return Loading::new("Загрузка каталога…").into_any_element();
+        };
+        let q = self.search.to_lowercase();
+        let installed_only = matches!(self.page.as_str(), "links" | "installed");
+        let mut rows = Vec::new();
+        let mut ids = Vec::new();
+        let mut buttons = Vec::new();
+        let mut menus = Vec::new();
+        for p in catalog {
+            if installed_only && !p["app"].is_object() {
+                continue;
+            }
+            let hay = format!(
+                "{} {} {} {} {}",
+                p["id"], p["name"], p["help"], p["tags"], p["group"]
+            )
+            .to_lowercase();
+            if q.split_whitespace().all(|w| hay.contains(w)) {
+                let (row, actions, menu) = self.product(p);
+                rows.push(row);
+                ids.push(p["id"].clone());
+                buttons.push(actions);
+                menus.push(menu);
+            }
+        }
+        let view = cx.entity().downgrade();
+        List::new("catalog", rows)
+            .selected(self.selected.clone())
+            .empty(if !q.is_empty() {
+                "Ничего не найдено"
+            } else {
+                "Сначала установите приложение из каталога"
+            })
+            .on_select(cx.listener(|this, rows: &Vec<usize>, _, cx| {
+                this.selected = rows.clone();
+                cx.notify();
+            }))
+            .on_open(cx.listener(move |this, row: &usize, w, cx| {
+                if let Some(id) = ids.get(*row) {
+                    this.act(json!({"ui":"detail","id":id}), w, cx);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(move |this, at: &(usize, usize), w, cx| {
+                if let Some(action) = buttons.get(at.0).and_then(|row| row.get(at.1)) {
+                    this.act(action.clone(), w, cx);
+                    cx.notify();
+                }
+            }))
+            .menu(move |row| {
+                menus
+                    .get(row)
+                    .into_iter()
+                    .flatten()
+                    .map(|(label, icon, action)| {
+                        let (view, action) = (view.clone(), action.clone());
+                        MenuItem::new(*label).icon(*icon).on_click(move |_, w, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.act(action.clone(), w, cx);
+                                cx.notify();
+                            });
+                        })
+                    })
+                    .collect()
+            })
+            .into_any_element()
+    }
+    fn dialog(&self, cx: &mut Context<Self>) -> Option<Dialog> {
         let confirm = &self.local["confirm"];
         let asking = !confirm.is_null();
-        let id = if asking { confirm["id"].as_str()? } else { self.local["detail"].as_str()? };
-        let product = self.local["catalog"].as_array()?.iter().find(|p| p["id"] == id);
+        let id = if asking {
+            confirm["id"].as_str()?
+        } else {
+            self.local["detail"].as_str()?
+        };
+        let product = self.local["catalog"]
+            .as_array()?
+            .iter()
+            .find(|p| p["id"] == id);
         let empty = Value::Null;
         let p = product.unwrap_or(&empty);
         let a = &p["app"];
         let installed = a.is_object() || id == ID;
         let enabled = a["enabled"] == true;
         let name = self.display_name(id);
-        let offer = &self.data["online"]["offers"][id];
+        let online = &self.data["online"];
+        let offer = &online["offers"][id];
         let version = if asking && confirm["version"].is_string() {
             text(&confirm["version"])
         } else if installed {
             text(&self.data["versions"][id])
         } else if offer.is_object() {
             text(&offer["version"])
-        } else { String::new() };
-        let heading = if asking {
-            if installed { format!("Обновить {name}?") } else { format!("Установить {name}?") }
-        } else { name };
-        let subtitle = if version.is_empty() { text(&p["help"]) }
-            else if asking && confirm["cmd"] == "apply" { format!("Версия {version}  ·  SHA-256 проверен") }
-            else { format!("{}  ·  {version}", text(&p["help"])) };
-        let message = if !asking {
-            text(&p["about"])
-        } else if self.local["migration"] == true {
-            "Path Rebuilt установится отдельно. Перед запуском мастера закройте обе версии Path.".into()
-        } else if id == ID {
-            "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте.".into()
-        } else if installed {
-            "Сохраните работу и закройте приложение, в том числе в трее. Затем запустите мастер обновления.".into()
         } else {
-            "Откроется мастер установки. Остальные приложения из каталога установлены не будут.".into()
+            String::new()
         };
-        let mut body = div().flex().flex_col().gap(px(16.)).p(px(22.))
-            .child(div().flex().items_center().gap(px(12.))
-                .child(div().size(px(44.)).rounded(px(8.)).flex_shrink_0().flex().items_center().justify_center()
-                    .bg(gpui_rgb(c.canvas)).child(self.theme.icon(product_icon(id)).text_size(px(20.))))
-                .child(div().flex().flex_col().flex_1().min_w_0().gap(px(3.))
-                    .child(self.heading(heading).text_size(px(19.)).truncate())
-                    .child(self.caption(subtitle))))
-            .child(div().text_size(px(14.)).child(message));
-        if !asking && installed {
-            let mut more = div().flex().flex_wrap().gap(px(6.));
-            if installed {
-                more = more.child(self.button(
-                    format!("folder-{id}"),
-                    "Папка",
-                    false,
-                    json!({"cmd":"folder","id":id}),
-                    cx,
-                ));
-            }
-            if enabled {
-                for action in a["actions"].as_array().into_iter().flatten() {
-                    match action.as_str() {
-                        Some("srez.capture.open") => {
-                            more = more
-                                .child(self.button(
-                                    "capture",
-                                    "Снимок",
-                                    false,
-                                    json!({"cmd":"capture"}),
-                                    cx,
-                                ))
-                                .child(self.button(
-                                    "settings",
-                                    "Настройки",
-                                    false,
-                                    json!({"cmd":"settings"}),
-                                    cx,
-                                ));
-                        }
-                        Some("clip.history.pause") => {
-                            for (pause, l) in [(true, "Пауза"), (false, "Возобновить")]
-                            {
-                                more = more.child(self.button(
-                                    format!("pause-{pause}"),
-                                    l,
-                                    false,
-                                    json!({"cmd":"pause","paused":pause}),
-                                    cx,
-                                ));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-
-            more = more.child(self.button("modal-link", if enabled { "Отключить связь" } else { "Включить связь" },
-                false, json!({"cmd":"link","id":id,"enabled":!enabled}), cx));
-            body = body.child(more);
-        }
-        let mut actions = div().flex().justify_end().items_center().gap(px(8.)).px(px(20.)).py(px(14.))
-            .border_t_1().border_color(gpui_rgb(c.rule)).bg(gpui_rgb(c.canvas))
-            .child(self.button("dismiss", if asking { "Отмена" } else { "Закрыть" }, false, json!({"ui":"dismiss"}), cx));
+        let subtitle = if version.is_empty() {
+            text(&p["help"])
+        } else if asking && confirm["cmd"] == "apply" {
+            format!("Версия {version}  ·  SHA-256 проверен")
+        } else {
+            format!("{}  ·  {version}", text(&p["help"]))
+        };
+        let dismiss = Self::on(json!({"ui":"dismiss"}), cx);
         if asking {
-            actions = actions.child(self.button("accept", if installed { "Обновить" } else { "Установить" },
-                true, json!({"ui":"accept"}), cx));
-        } else if offer.is_object() && self.data["online"]["ready"].is_null() && self.data["online"]["downloading"].is_null() {
-            actions = actions.child(self.button("download-selected", "Загрузить", true,
-                json!({"ui":"download","id":id,"version":offer["version"]}), cx));
-        } else if enabled {
-            actions = actions.child(self.button("open-selected", "Открыть", true, json!({"cmd":"open","id":id}), cx));
-        }
-        let dialog = div().id("hub-dialog").w(px(432.)).bg(gpui_rgb(c.paper))
-            .border_1().border_color(gpui_rgb(c.edge)).rounded(px(12.)).overflow_hidden()
-            .occlude().on_click(|_, _, cx| cx.stop_propagation())
-            .child(body).child(actions);
-        Some(div().id("hub-overlay").absolute().inset_0().occlude()
-            .flex().items_center().justify_center().bg(gpui::rgba(0x00000066))
-            .on_click(cx.listener(|this, _, w, cx| {
-                this.act(json!({"ui":"dismiss"}), w, cx);
-                cx.notify();
-            }))
-            .child(dialog))
-    }
-    pub(crate) fn draw(
-        &mut self,
-        shell: Div,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let width = f32::from(w.bounds().size.width);
-        let rail = if width < 1040. { 152. } else { 190. };
-        let c = self.theme.tokens.colors;
-        let mut nav = div()
-            .w(px(rail))
-            .flex_shrink_0()
-            .p(px(10.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(div().flex().items_center().h(px(48.)).px(px(12.)).gap(px(6.))
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(20.)).child("native."))
-                .child(div().text_color(gpui_rgb(c.muted)).text_size(px(15.)).child("Hub")));
-        let mut title = "Приложения";
-        for (page, label, icon) in [
-            ("main", "Каталог", Icon::Home),
-            ("installed", "Установлено", Icon::View),
-            ("links", "Связи", Icon::Share),
-            ("updates", "Обновления", Icon::Download),
-            ("core", "Настройки", Icon::Settings),
-        ] {
-            if self.page == page {
-                title = label
-            }
-            nav = nav.child(
-                self.row(
-                    page,
-                    self.page == page,
-                    json!({"ui":"page","page":page}),
-                    cx,
-                )
-                .h(px(40.)).py(px(0.)).px(px(5.)).gap(px(8.))
-                .child(div().w(px(3.)).h(px(16.)).rounded(px(2.))
-                    .when(self.page == page, |d| d.bg(gpui_rgb(c.action))))
-                .child(self.theme.icon(icon))
-                .child(div().whitespace_nowrap().child(label)),
+            let message = if self.local["migration"] == true {
+                "Path Rebuilt установится отдельно. Перед запуском мастера закройте обе версии Path."
+            } else if id == ID {
+                "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте."
+            } else if installed {
+                "Сохраните работу и закройте приложение, в том числе в трее. Затем запустите мастер обновления."
+            } else {
+                "Откроется мастер установки. Остальные приложения из каталога установлены не будут."
+            };
+            let (title, label) = if installed {
+                (format!("Обновить {name}?"), "Обновить")
+            } else {
+                (format!("Установить {name}?"), "Установить")
+            };
+            return Some(
+                Dialog::new("confirm", title, label)
+                    .text(format!("{subtitle}\n\n{message}"))
+                    .on_confirm(Self::on(json!({"ui":"accept"}), cx))
+                    .on_cancel(dismiss),
             );
         }
-        nav = nav.child(div().flex_1()).child(self.button(
-            "manage",
-            "Приложения ОС",
-            false,
-            json!({"cmd":"installed_apps"}),
-            cx,
-        ));
-        let prefs = &self.data["preferences"];
-        let list = prefs["list"] == true;
-        let alpha = prefs["alphabetical"] == true;
-        let mut head = self.theme.toolbar().h(px(62.)).flex_shrink_0().px(px(16.)).gap(px(12.))
-            .child(self.heading(title).text_size(px(20.)).flex_shrink_0());
-        if !matches!(self.page.as_str(), "core" | "updates") {
-            head = head.child(self.filter().bg(gpui_rgb(c.canvas)).border_color(gpui_rgb(c.rule)));
-            if matches!(self.page.as_str(), "main" | "installed") {
-                head = head
-                    .child(self.button(
-                        "view",
-                        if list { "Сетка" } else { "Список" },
-                        false,
-                        json!({"cmd":"preferences","list":!list,"alphabetical":alpha}),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "sort",
-                        "А–Я",
-                        alpha,
-                        json!({"cmd":"preferences","list":list,"alphabetical":!alpha}),
-                        cx,
-                    ));
-            }
-        }
-        let mut pane = self.panel().p(px(12.)).when(matches!(self.page.as_str(), "main" | "installed"),
-            |d| d.bg(gpui_rgb(c.canvas)));
-        if self.page == "core" {
-            pane = pane.child(self.settings(cx));
+        let about = format!("{subtitle}\n\n{}", text(&p["about"]));
+        let main = if offer.is_object() && online["ready"].is_null() && online["downloading"].is_null() {
+            Some(("Загрузить", json!({"ui":"download","id":id,"version":offer["version"]})))
+        } else if enabled {
+            Some(("Открыть", json!({"cmd":"open","id":id})))
         } else {
-            if self.page == "updates" {
-                pane = pane.child(self.online_panel(cx));
-            }
-            let q = self.search.to_lowercase();
-            let mut plans = Vec::new();
-            let cols = if list || !matches!(self.page.as_str(), "main" | "installed") {
-                1
+            None
+        };
+        Some(match main {
+            Some((label, action)) => Dialog::new("detail", name, label)
+                .cancel_label("Закрыть")
+                .on_confirm(cx.listener(move |this, _, w, cx| {
+                    this.local["detail"] = Value::Null;
+                    this.act(action.clone(), w, cx);
+                    cx.notify();
+                })),
+            None => Dialog::notice("detail", name, "Закрыть"),
+        }
+        .text(about.trim().to_owned())
+        .on_cancel(dismiss))
+    }
+}
+
+impl Render for Desktop {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let updates = update_count(&self.data);
+        let pages = PAGES
+            .iter()
+            .map(|(id, label, icon)| {
+                let item = NavItem::new(*icon, *label);
+                if *id == "updates" && updates > 0 {
+                    item.badge(updates.to_string())
+                } else {
+                    item
+                }
+            })
+            .collect();
+        let sidebar = Navigation::new("pages", pages)
+            .current(PAGES.iter().position(|page| page.0 == self.page))
+            .on_select(cx.listener(|this, index: &usize, w, cx| {
+                this.act(json!({"ui":"page","page":PAGES[*index].0}), w, cx);
+                cx.notify();
+            }));
+        let footer = Navigation::new(
+            "footer",
+            vec![
+                NavItem::new(Icon::AppsAddIn, "Приложения Windows"),
+                NavItem::new(Icon::Settings, "Настройки"),
+            ],
+        )
+        .current((self.page == "core").then_some(1))
+        .on_select(cx.listener(|this, index: &usize, w, cx| {
+            let action = if *index == 0 {
+                json!({"cmd":"installed_apps"})
             } else {
-                columns(width, rail)
+                json!({"ui":"page","page":"core"})
             };
-            let mut visible = Vec::new();
-            for p in self.local["catalog"].as_array().into_iter().flatten() {
-                let id = text(&p["id"]);
-                if matches!(self.page.as_str(), "links" | "installed") && !p["app"].is_object() {
-                    continue;
-                }
-                if self.page == "updates" {
-                    continue;
-                }
-                let hay = format!(
-                    "{} {} {} {} {}",
-                    id, p["name"], p["help"], p["tags"], p["group"]
-                )
-                .to_lowercase();
-                if q.split_whitespace().all(|w| hay.contains(w)) {
-                    if p["planned"] == true && !p["app"].is_object() && q.trim().is_empty() {
-                        plans.push(text(&p["name"]));
-                    } else {
-                        visible.push(p)
-                    }
-                }
-            }
-            if visible.is_empty() && self.page != "updates" {
-                let message = if !q.is_empty() { "Ничего не найдено" }
-                    else if matches!(self.page.as_str(), "links" | "installed") { "Сначала установите приложение из каталога" }
-                    else { "Загрузка каталога…" };
-                pane = pane.child(div().p(px(20.)).child(self.caption(message)));
-            } else if self.page == "updates" && !visible.is_empty() {
-                pane = pane.child(self.item().child(self.heading("Обновления из комплекта")));
-            }
-            for chunk in visible.chunks(cols) {
-                let mut row = div().flex().w_full().gap(px(8.)).pb(px(8.));
-                for p in chunk {
-                    row = row.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.product(p, cols > 1, cx)),
+            this.act(action, w, cx);
+            cx.notify();
+        }));
+        let status = if self.data["status"].as_str().is_some_and(|s| !s.is_empty()) {
+            text(&self.data["status"])
+        } else if self.data["online"]["checking"] == true {
+            "Проверка обновлений…".to_string()
+        } else if updates > 0 {
+            format!("Доступно обновлений · {updates}")
+        } else {
+            "Windows 11   ·   Preview".to_string()
+        };
+        let frame = Frame::new("Hub")
+            .sidebar(sidebar)
+            .sidebar_footer(footer)
+            .status(status, concat!("Hub   ", env!("CARGO_PKG_VERSION")))
+            .dialog(self.dialog(cx))
+            .on_key(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                this.key(e, w, cx);
+                cx.notify();
+            }));
+        match self.page.as_str() {
+            "core" => frame.content(self.settings(cx)),
+            "updates" => frame
+                .commands(self.update_commands(cx))
+                .content(self.online_panel(cx)),
+            page => {
+                let frame = frame
+                    .address(
+                        TextField::new(&self.query)
+                            .icon(Icon::Search)
+                            .clearable("Очистить поиск"),
                     )
+                    .content(self.catalog(cx));
+                if page == "links" {
+                    frame
+                } else {
+                    let alpha = self.data["preferences"]["alphabetical"] == true;
+                    let list = self.data["preferences"]["list"] == true;
+                    frame.commands(CommandBar::new(
+                        "catalog-commands",
+                        vec![
+                            BarCommand::new(Icon::ArrowSort, "По алфавиту")
+                                .selected(alpha)
+                                .on_click(Self::on(
+                                    json!({"cmd":"preferences","list":list,"alphabetical":!alpha}),
+                                    cx,
+                                )),
+                            BarCommand::new(Icon::ArrowClockwise, "Обновить список")
+                                .on_click(Self::on(json!({"cmd":"refresh"}), cx)),
+                        ],
+                    ))
                 }
-                for _ in chunk.len()..cols {
-                    row = row.child(div().flex_1())
-                }
-                pane = pane.child(row);
-            }
-            if !plans.is_empty() {
-                pane = pane.child(div().px(px(6.)).py(px(10.)).child(self.caption(format!("В планах    {}", plans.join("   ·   ")))));
             }
         }
-        shell.relative()
-            .child(
-                div().flex().flex_1().min_h_0().child(nav).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .border_l_1().border_color(gpui_rgb(c.rule))
-                        .child(head)
-                        .child(pane),
-                ),
-            )
-            .child(self.theme.status_bar(
-                if self.data["status"].as_str().is_some_and(|s| !s.is_empty()) {
-                    text(&self.data["status"])
-                } else if self.data["online"]["checking"] == true {
-                    "Проверка обновлений…".to_string()
-                } else {
-                    let updates = update_count(&self.data);
-                    if updates > 0 { format!("Доступно обновлений · {updates}") }
-                    else { "Windows 11   ·   Preview".to_string() }
-                },
-                concat!("Hub   ", env!("CARGO_PKG_VERSION")),
-            ))
-            .children(self.overlay(cx))
     }
 }
 
@@ -1174,11 +1346,8 @@ mod tests {
         assert_eq!(update_count(&data), 2);
     }
     #[test]
-    fn fits_small_work_areas_and_preserves_a_readable_grid() {
+    fn fits_small_work_areas() {
         assert_eq!(fit_window(1024., 720.), (976., 644.));
-        assert_eq!(columns(976., 152.), 3);
-        assert_eq!(columns(600., 152.), 1);
-        assert_eq!(columns(820., 152.), 2);
     }
     #[test]
     fn public_checks_work_without_a_login_and_respect_opt_out() {
