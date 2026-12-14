@@ -110,17 +110,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 crate::tray::set(preferences.tray, target as isize, &tray_send);
                 let mut online = online::Online::new(prefs_path.with_file_name("updates"));
-                let mut startup_status = online.take_saved_outcome(env!("CARGO_PKG_VERSION")).map(
-                    |(done, total)| {
-                        if done == total {
-                            "Все обновления установлены"
-                        } else if done == 0 {
-                            "Обновления не установлены"
-                        } else {
-                            "Часть обновлений не установлена"
-                        }
-                    },
-                );
+                let (saved_outcome, saved_old_hub) =
+                    online.take_saved_outcome(env!("CARGO_PKG_VERSION"));
+                let mut startup_status = saved_outcome.map(|(done, total)| {
+                    if done == total {
+                        "Все обновления установлены"
+                    } else if done == 0 {
+                        "Обновления не установлены"
+                    } else {
+                        "Часть обновлений не установлена"
+                    }
+                });
+                if let Some((program, arguments, executable)) = saved_old_hub
+                    && let Ok(child) = std::process::Command::new(program).args(arguments).spawn()
+                {
+                    active = Some((ID.to_owned(), child));
+                    removing = Some(executable);
+                    replaced = true;
+                }
                 let mut core = control::Control::default();
                 core.sync(&catalog);
                 let mut last_poll = std::time::Instant::now();
@@ -232,6 +239,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 if busy {
                                     status = "Сначала закрой приложение, в том числе в трее"
                                 } else {
+                                    if id == ID {
+                                        online.save_hub_cleanup(&version);
+                                    }
                                     match online.launch(&catalog, &id, &version, false) {
                                         Ok(child) => {
                                             replacing = old;

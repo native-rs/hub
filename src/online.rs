@@ -27,6 +27,8 @@ struct SavedOutcome {
     total: usize,
     expected_hub: String,
     failures: Failures,
+    #[serde(default)]
+    old_hub: Option<Replacement>,
 }
 enum Event {
     Checked(Offers, Issues),
@@ -217,12 +219,28 @@ impl Online {
         self.folder.with_file_name("batch-outcome.json")
     }
     fn save_outcome(&self, expected_hub: &str) {
-        let saved = SavedOutcome {
+        self.write_outcome(SavedOutcome {
             done: self.done,
             total: self.total,
             expected_hub: expected_hub.to_owned(),
             failures: self.failures.clone(),
+            old_hub: versions::former_hub(),
+        });
+    }
+    /// Persists the old Stable Hub uninstaller for a single-click migration to Preview Hub.
+    pub fn save_hub_cleanup(&self, expected_hub: &str) {
+        let Some(old_hub) = versions::former_hub() else {
+            return;
         };
+        self.write_outcome(SavedOutcome {
+            done: 0,
+            total: 0,
+            expected_hub: expected_hub.to_owned(),
+            failures: Failures::new(),
+            old_hub: Some(old_hub),
+        });
+    }
+    fn write_outcome(&self, saved: SavedOutcome) {
         let path = self.outcome_path();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -231,16 +249,38 @@ impl Online {
             let _ = std::fs::write(path, bytes);
         }
     }
-    /// Restores and clears the batch summary saved before Hub restarted to update itself.
-    pub fn take_saved_outcome(&mut self, current_hub_version: &str) -> Option<(usize, usize)> {
+    /// Restores and clears the batch summary and any pending Stable Hub cleanup saved before restart.
+    pub fn take_saved_outcome(
+        &mut self,
+        current_hub_version: &str,
+    ) -> (Option<(usize, usize)>, Option<Replacement>) {
         let path = self.outcome_path();
-        let bytes = std::fs::read(&path).ok()?;
+        let Ok(bytes) = std::fs::read(&path) else {
+            return (None, None);
+        };
         let _ = std::fs::remove_file(&path);
-        let mut saved: SavedOutcome = serde_json::from_slice(&bytes).ok()?;
+        let Ok(mut saved) = serde_json::from_slice::<SavedOutcome>(&bytes) else {
+            return (None, None);
+        };
+        let updated = current_hub_version == saved.expected_hub;
+        let old_hub = if updated {
+            saved.old_hub.filter(|(.., old_exe)| {
+                std::env::current_exe().ok().is_some_and(|cur| {
+                    cur.parent()
+                        .zip(old_exe.parent())
+                        .is_some_and(|(a, b)| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+                            (Ok(a), Ok(b)) => a != b,
+                            _ => !a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+                        })
+                })
+            })
+        } else {
+            None
+        };
         if saved.total == 0 {
-            return None;
+            return (None, old_hub);
         }
-        let done = if current_hub_version == saved.expected_hub {
+        let done = if updated {
             saved.done + 1
         } else {
             saved
@@ -249,7 +289,7 @@ impl Online {
             saved.done
         };
         self.failures = saved.failures;
-        Some((done, saved.total))
+        (Some((done, saved.total)), old_hub)
     }
     pub fn pending(&self) -> bool {
         self.busy() || self.ready.is_some()
@@ -512,13 +552,13 @@ mod tests {
         before.save_outcome("0.6.5");
 
         let mut after_ok = Online::new(dir.path().join("updates"));
-        assert_eq!(after_ok.take_saved_outcome("0.6.5"), Some((3, 3)));
+        assert_eq!(after_ok.take_saved_outcome("0.6.5").0, Some((3, 3)));
         assert!(after_ok.failures.is_empty());
-        assert_eq!(after_ok.take_saved_outcome("0.6.5"), None);
+        assert_eq!(after_ok.take_saved_outcome("0.6.5").0, None);
 
         before.save_outcome("0.6.5");
         let mut after_fail = Online::new(dir.path().join("updates"));
-        assert_eq!(after_fail.take_saved_outcome("0.6.4"), Some((2, 3)));
+        assert_eq!(after_fail.take_saved_outcome("0.6.4").0, Some((2, 3)));
         assert!(after_fail.failures.contains_key("native.hub"));
     }
 }

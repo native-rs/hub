@@ -247,6 +247,31 @@ pub fn former(app: &Installation) -> Option<(std::path::PathBuf, Vec<String>)> {
     }
     uninstaller(app)
 }
+/// The uninstaller of a Stable Hub installation (`native.Hub`) being replaced by Preview Hub.
+pub fn former_hub() -> Option<(std::path::PathBuf, Vec<String>, std::path::PathBuf)> {
+    let exe = std::env::current_exe().ok()?;
+    if installed_version(&exe, "native.Hub.Preview").is_some()
+        || installed_version(&exe, "native.Hub").is_none()
+    {
+        return None;
+    }
+    let folder = exe.parent()?;
+    let own = folder.join("Uninstall.exe");
+    let (program, arguments) = if own.is_file() {
+        let args: &[&str] = if read(&uninstall_key("native.Hub"), "QuietUninstallString").is_some() {
+            &["/silent"]
+        } else {
+            &["/S"]
+        };
+        (own, texts(args))
+    } else {
+        let inno = folder.join("unins000.exe");
+        inno.is_file().then(|| {
+            (inno, texts(&["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]))
+        })?
+    };
+    Some((program, arguments, exe))
+}
 pub fn target(
     catalog: &native_contracts::runtime::Catalog,
     id: &str,
@@ -265,8 +290,9 @@ pub fn target(
     } else {
         let Some(app) = catalog.find(id) else {
             // Only official packages can be installed from the network.
+            let channel = if id == "native.path" { Rebuilt } else { Preview };
             return crate::packages::ids().iter().any(|key| key == id).then(|| Target {
-                id: id.into(), version: "0.0.0".into(), channel: Preview,
+                id: id.into(), version: "0.0.0".into(), channel,
             });
         };
         let version = version(&app)?;
