@@ -324,6 +324,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     if was_replaced && online.queued() {
                                         online.installed(gone);
                                     } else {
+                                        if gone && !online.pending() {
+                                            online.check(&catalog);
+                                        }
                                         status = match (was_replaced, gone) {
                                             (false, true) => "Приложение удалено",
                                             (false, false) => {
@@ -1181,6 +1184,9 @@ impl Desktop {
         } else {
             &Value::Null
         };
+        let issue = online["issues"][&id].as_str();
+        let check_failed =
+            issue.is_some() || online["error"].is_string() || online["checked"].is_null();
         let badge = if installed {
             if enabled {
                 "Установлено"
@@ -1193,6 +1199,10 @@ impl Desktop {
             "В планах"
         } else if online["checking"] == true {
             "Проверка…"
+        } else if let Some(err) = issue {
+            err
+        } else if online["error"].is_string() || online["checked"].is_null() {
+            "Не проверено"
         } else {
             "Нет установщика"
         };
@@ -1240,6 +1250,14 @@ impl Desktop {
                     row = row.button(if installed { "Обновить" } else { "Установить" }, true);
                     buttons.push(json!({"ui":"ask","migration":remote["migration"],"action":{"cmd":"apply","id":id,"version":remote["version"]}}));
                 }
+            } else if !installed
+                && p["planned"] != true
+                && online["checking"] != true
+                && check_failed
+                && idle
+            {
+                row = row.button("Повторить", false);
+                buttons.push(json!({"cmd":"check"}));
             }
         }
         // Beside two buttons a narrow tile has room for the version only; "Открыть" already
