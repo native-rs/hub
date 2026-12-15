@@ -1,7 +1,14 @@
 //! Optional version labels for installed components. Never execute uninstall strings: removal
 //! runs the uninstaller found in the application's own folder, with arguments written here.
 use native_contracts::runtime::Installation;
-use std::{ffi::OsStr, mem::size_of, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut};
+use std::{
+    ffi::OsStr,
+    io::{Read, Write},
+    mem::size_of,
+    os::windows::{ffi::OsStrExt, fs::MetadataExt},
+    path::{Path, PathBuf},
+    ptr::null_mut,
+};
 use windows_sys::{
     Win32::{Storage::FileSystem::*, System::Registry::*},
     w,
@@ -33,6 +40,9 @@ fn read(key: &[u16], field: &str) -> Option<String> {
     String::from_utf16(units.strip_suffix(&[0])?).ok()
 }
 
+const PATH_ID: &str = "native.path";
+const PATH_FULL_ARP: &str = "native.Path.Rebuilt.Preview";
+
 fn uninstall_key(id: &str) -> Vec<u16> {
     let suffix = if id == "native.Path.Preview.Local" {
         ""
@@ -49,7 +59,7 @@ fn installed_version(exe: &Path, id: &str) -> Option<String> {
     let key = uninstall_key(id);
     let dir = read(&key, "InstallLocation")?;
     let location = Path::new(&dir);
-    let matches = if id == "native.Path.Rebuilt.Preview" {
+    let matches = if id == PATH_FULL_ARP {
         location.join("current") == parent
     } else {
         location == parent
@@ -98,8 +108,8 @@ fn file_version(path: &Path) -> Option<String> {
 fn keys(id: &str) -> &'static [&'static str] {
     match id {
         "native.path" => &[
+            PATH_FULL_ARP,
             "native.Path",
-            "native.Path.Rebuilt.Preview",
             "native.Path.Preview.Setup",
             "native.Path.Preview.Local",
         ],
@@ -134,7 +144,7 @@ pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [
         .iter()
         .find(|id| installed_version(&app.executable, id).is_some())?;
     // Path Rebuilt keeps its program one folder below the installation.
-    let folder = if *id == "native.Path.Rebuilt.Preview" {
+    let folder = if *id == PATH_FULL_ARP {
         parent.parent()?
     } else {
         parent
@@ -178,13 +188,9 @@ pub fn target(
         };
         let version = version(&app)?;
         let channel = match id {
-            "native.path"
-                if installed_version(&app.executable, "native.Path.Rebuilt.Preview").is_some() =>
-            {
-                Rebuilt
-            }
-            "native.path" if installed_version(&app.executable, "native.Path.Preview.Local").is_some() => Preview,
-            "native.path" if installed_version(&app.executable, "native.Path").is_none() => Legacy,
+            "native.path" => crate::releases::Channel::for_installed_path(
+                installed_version(&app.executable, PATH_FULL_ARP).is_some(),
+            ),
             _ if preview_key(id)
                 .is_some_and(|key| installed_version(&app.executable, key).is_some()) =>
             {
@@ -200,6 +206,87 @@ pub fn target(
         version,
         channel,
     })
+}
+
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PathSwitch {
+    pub old_version: String,
+    pub version: String,
+    exe: PathBuf,
+}
+
+// The released full Path intentionally keeps another installation registered.
+// Only recognise its own standard location, ARP key, marker and matching PE
+// version. A random exe or arbitrary InstallLocation may not become active.
+pub fn path_switch(catalog: &native_contracts::runtime::Catalog) -> Option<PathSwitch> {
+    let old = catalog.find(PATH_ID)?;
+    if installed_version(&old.executable, PATH_FULL_ARP).is_some() {
+        return None;
+    }
+    let old_version = version(&old)?;
+    let programs = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs");
+    let root = programs.join("native Path Rebuilt Preview");
+    let current = root.join("current");
+    let exe = current.join("Path.exe");
+    let marker = current.join("installed.path");
+    use std::path::{Component, Prefix};
+    if !matches!(exe.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        || exe.components().any(|part| part == Component::ParentDir)
+    {
+        return None;
+    }
+    for p in [&programs, &root, &current, &exe, &marker] {
+        let metadata = std::fs::symlink_metadata(p).ok()?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+    }
+    let version = installed_version(&exe, PATH_FULL_ARP)?;
+    if !exe.is_file()
+        || !root.join("Uninstall.exe").is_file()
+        || file_version(&exe).as_deref() != Some(version.as_str())
+        || !crate::releases::path_switch_allowed(&old_version, false, &version)
+    {
+        return None;
+    }
+    let mut recipe = String::new();
+    std::fs::File::open(marker).ok()?.take(64).read_to_string(&mut recipe).ok()?;
+    (recipe.trim() == "native.Path.Preview").then_some(PathSwitch { old_version, version, exe })
+}
+
+// Called only after the user confirms the new launch target. Do not remove the
+// old installation, transfer settings or change Windows shell associations.
+pub fn switch_path(
+    catalog: &native_contracts::runtime::Catalog,
+    old_version: &str,
+    version: &str,
+) -> Result<(), &'static str> {
+    let p = path_switch(catalog)
+        .filter(|p| p.old_version == old_version && p.version == version)
+        .ok_or("Установки Path изменились. Проверь каталог заново.")?;
+    let marker_dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")
+        .ok_or("Не найдена папка native.")?).join(r"native\components");
+    save_path_marker(&marker_dir, &p.exe, || path_switch(catalog).as_ref() == Some(&p))
+        .map_err(|_| "Не удалось переключить Path. Прежняя установка не изменена.")
+}
+
+fn save_path_marker(
+    marker_dir: &Path,
+    executable: &Path,
+    still_current: impl FnOnce() -> bool,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(marker_dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(marker_dir)?;
+    let path = executable.to_str().ok_or(std::io::ErrorKind::InvalidData)?;
+    file.write_all(path.as_bytes())?;
+    file.as_file().sync_all()?;
+    // Do not replace a registration that changed while the button was open.
+    if !still_current() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    file.persist(marker_dir.join("native.path.path"))?;
+    Ok(())
 }
 
 fn preview_key(id: &str) -> Option<&'static str> {
@@ -225,6 +312,27 @@ mod tests {
         assert!(file_version(&Path::new(&system).join("System32/kernel32.dll")).is_some());
         assert!(file_version(Path::new("missing-version-file.exe")).is_none());
     }
+    #[test]
+    fn path_switch_refusal_leaves_the_marker_and_both_installs_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("native.path.path");
+        let old = temp.path().join("old/Path.exe");
+        let full = temp.path().join("current/Path.exe");
+        for exe in [&old, &full] {
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(exe, "fixture").unwrap();
+        }
+        std::fs::write(&marker, old.to_str().unwrap()).unwrap();
+
+        assert!(save_path_marker(temp.path(), &full, || false).is_err());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), old.to_str().unwrap());
+        save_path_marker(temp.path(), &full, || true).unwrap();
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), full.to_str().unwrap());
+        for exe in [old, full] {
+            assert_eq!(std::fs::read_to_string(exe).unwrap(), "fixture");
+        }
+    }
+
     #[test]
     #[ignore = "requires the installed Hub fixture"]
     fn hub_setup_version() {

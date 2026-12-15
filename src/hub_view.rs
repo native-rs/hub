@@ -12,12 +12,13 @@ use native_ui::gpui_kit::{
 use native_ui::{ButtonKind, Icon, Rgb, ThemeMode};
 use serde_json::{Value, json};
 pub(crate) fn update_count(data: &Value) -> usize {
-    data["online"]["offers"]
-        .as_object()
+    let offers = &data["online"]["offers"];
+    offers.as_object()
         .into_iter()
         .flatten()
         .filter(|(_, o)| o["fresh"] != true)
         .count()
+        + usize::from(data["path_switch"].is_object() && !offers["native.path"].is_object())
 }
 
 fn product_icon(id: &str) -> Icon {
@@ -478,6 +479,14 @@ impl Desktop {
                 .on_cancel(Self::on(json!({"ui":"dismiss"}), cx)),
             );
         }
+        if confirm["cmd"] == "switch_path" {
+            let from = text(&confirm["old_version"]);
+            let version = text(&confirm["version"]);
+            return Some(Dialog::new("path-switch", format!("Открывать Path {version} из Hub?"), "Переключить")
+                .text(format!("Сейчас Hub открывает старый Path {from}. Path {version} уже установлен. Сменится только путь запуска в native. Установки, настройки и Проводник Windows останутся без изменений."))
+                .on_confirm(Self::on(json!({"ui":"accept"}), cx))
+                .on_cancel(Self::on(json!({"ui":"dismiss"}), cx)));
+        }
         let asking = !confirm.is_null();
         let id = if asking {
             confirm["id"].as_str()?
@@ -526,7 +535,7 @@ impl Desktop {
         }
         if asking {
             let message = if self.local["migration"] == true {
-                "Откроется мастер установки актуального Path. Он не удалит старую установку. Сохраните работу и закройте Path."
+                "Мастер установит актуальный Path отдельно. Старая установка и её настройки останутся на месте. Если Hub продолжит открывать старый Path, нажми «Переключить»."
             } else if id == ID {
                 "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте."
             } else if installed {
@@ -534,7 +543,9 @@ impl Desktop {
             } else {
                 "Откроется мастер установки. Остальные приложения из каталога установлены не будут."
             };
-            let (title, label) = if installed {
+            let (title, label) = if self.local["migration"] == true {
+                ("Установить актуальный Path?".to_owned(), "Установить")
+            } else if installed {
                 (format!("Обновить {name}?"), "Обновить")
             } else {
                 (format!("Установить {name}?"), "Установить")
@@ -869,6 +880,16 @@ impl Desktop {
                     busy,
                 )),
             )
+        } else if id == "native.path" && self.data["path_switch"].is_object() {
+            let path = &self.data["path_switch"];
+            (
+                div().min_w_0().truncate()
+                    .child(format!("Старый {} · установлен {}", text(&path["old_version"]), text(&path["version"])))
+                    .into_any_element(),
+                Some(("Переключить", json!({
+                    "ui":"ask", "action": {"cmd":"switch_path", "old_version":path["old_version"], "version":path["version"]}
+                }), true, busy)),
+            )
         } else if offer.is_object() {
             let latest = text(&offer["version"]);
             let v = div()
@@ -891,11 +912,7 @@ impl Desktop {
             (
                 v.into_any_element(),
                 Some((
-                    if installed {
-                        "Обновить"
-                    } else {
-                        "Загрузить"
-                    },
+                    if installed && offer["migration"] != true { "Обновить" } else { "Загрузить" },
                     json!({"ui":"download","id":id,"version":offer["version"]}),
                     false,
                     busy,
@@ -1228,7 +1245,8 @@ impl Desktop {
         let offered = |p: &Value| {
             p["id"]
                 .as_str()
-                .is_some_and(|id| o["offers"][id].is_object())
+                .is_some_and(|id| o["offers"][id].is_object()
+                    || (id == "native.path" && self.data["path_switch"].is_object()))
         };
         let active = |p: &Value| {
             ["downloading", "ready"]
@@ -1252,7 +1270,7 @@ impl Desktop {
         }
         if self.page == "main" {
             sections.push((
-                "Актуальные версии",
+                "Установленные",
                 found
                     .iter()
                     .copied()
@@ -1457,10 +1475,18 @@ impl Render for Desktop {
                     "Установщик загружен и проверен".into()
                 } else if o["error"].is_string() {
                     text(&o["error"])
-                } else if o["checked"].is_number() {
-                    "Проверено · GitHub Releases".into()
+                } else if o["issues"].as_object().is_some_and(|issues| !issues.is_empty()) {
+                    "Не все выпуски удалось проверить".into()
+                } else if let Some(checked) = o["checked"].as_u64() {
+                    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |time| time.as_secs().saturating_sub(checked));
+                    match seconds {
+                        0..=59 => "Проверено только что · GitHub".into(),
+                        60..=3599 => format!("Проверено {} мин назад · GitHub", seconds / 60),
+                        _ => format!("Проверено {} ч назад · GitHub", seconds / 3600),
+                    }
                 } else {
-                    "Windows 11 · Preview".into()
+                    "Выпуски ещё не проверены".into()
                 }
             });
         let busy = self.update_busy();

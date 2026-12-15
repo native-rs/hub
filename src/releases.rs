@@ -29,6 +29,16 @@ impl Channel {
     pub(crate) fn for_fresh_install(id: &str) -> Self {
         if id == "native.path" { Self::Rebuilt } else { Self::Preview }
     }
+    // Both selectors resolve the same full Path installer. The old registration
+    // needs a separate, interactive installation rather than a silent upgrade.
+    pub(crate) fn for_installed_path(current_layout: bool) -> Self {
+        if current_layout { Self::Rebuilt } else { Self::Legacy }
+    }
+}
+
+// Only offer an explicit switch away from a recognised old installation.
+pub(crate) fn path_switch_allowed(old: &str, old_is_full: bool, candidate: &str) -> bool {
+    !old_is_full && number(old).zip(number(candidate)).is_some_and(|(old, full)| full > old)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -54,12 +64,13 @@ impl Target {
                     "native.peek" => "Peek",
                     "native.find" => "Find",
                     "native.disk" => "Disk",
-                    _ => "Path",
+                    _ => return Err(UNVERIFIED),
                 };
                 format!("{app}-Preview-Setup-{v}-x64.exe")
             }
-            ("path", Stable) => format!("Path-Setup-{v}.exe"),
-            ("path", Rebuilt | Legacy) => format!("Path-Rebuilt-Preview-Setup-{v}.exe"),
+            ("path", Rebuilt | Legacy) if self.id == "native.path" => {
+                format!("Path-Rebuilt-Preview-Setup-{v}.exe")
+            }
             ("run", Preview) => format!("Run-Preview-Setup-{v}-x64.exe"),
             ("pack", Preview) => format!("Pack-Preview-Setup-{v}-x64.exe"),
             ("srez", Preview) => format!("Srez-Preview-Setup-{v}-x64.exe"),
@@ -126,15 +137,16 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
         if r.draft || (r.prerelease && t.channel == Channel::Stable) {
             continue;
         }
-        // A lightweight release contains four independently versioned installers.
-        let light = t.repo()? == "path" && t.channel == Channel::Preview;
-        let tag = if light && r.tag_name != "v0.3.5" {
+        // Peek, Find and Disk have independent versions in the old shared release.
+        let tools = matches!(t.id.as_str(), "native.peek" | "native.find" | "native.disk")
+            && t.channel == Channel::Preview;
+        let tag = if tools && r.tag_name != "v0.3.5" {
             r.tag_name.strip_prefix("light-v")
         } else {
             r.tag_name.strip_prefix('v')
         };
         let Some(tag) = tag.filter(|tag| number(tag).is_some()) else { continue };
-        let v = if light && t.id != "native.path" {
+        let v = if tools {
             let prefix = t.name("")?.trim_end_matches("-x64.exe").to_owned();
             let mut versions = r.assets.iter().filter_map(|a| {
                 a.name.strip_prefix(&prefix)?.strip_suffix("-x64.exe").filter(|v| number(v).is_some())
@@ -187,7 +199,11 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
         return Err(UNVERIFIED);
     }
     if !compatible {
-        return Err("Нет выпусков для этого канала");
+        return Err(if t.id == "native.path" {
+            "На GitHub нет совместимого установщика Path"
+        } else {
+            "Нет выпусков для этого канала"
+        });
     }
     Ok(best)
 }
@@ -418,7 +434,7 @@ mod tests {
     }
     #[test]
     fn stable_does_not_take_a_prerelease() {
-        let t = path(Channel::Stable);
+        let t = Target { id: "native.flow".into(), ..path(Channel::Stable) };
         let mut pre = release(&t, "0.3.98", b"x");
         pre["prerelease"] = json!(true);
         let found = pick(
@@ -597,38 +613,80 @@ mod tests {
     }
 
     #[test]
-    fn lightweight_clients_do_not_switch_to_rebuilt() {
-        let light = path(Channel::Preview);
-        let rebuilt = path(Channel::Rebuilt);
-        let mut old = release(&light, "0.3.5", b"path");
-        let mut new = release(&light, "0.3.6", b"path");
-        new["tag_name"] = json!("light-v0.3.6");
-        for name in ["peek", "find", "disk"] {
-            let app = Target { id: format!("native.{name}"), version: "0.0.1".into(), channel: Channel::Preview };
-            old["assets"].as_array_mut().unwrap().push(release(&app, "0.1.0", b"old")["assets"][0].clone());
-            new["assets"].as_array_mut().unwrap().push(release(&app, "0.1.1", b"new")["assets"][0].clone());
-            assert_eq!(pick(&app, vec![old.clone(), new.clone()]).unwrap().unwrap().version, "0.1.1");
+    fn path_companions_keep_independent_versions_in_shared_releases() {
+        let data = include_bytes!("testdata/path-releases.json").as_slice();
+        for (id, name) in [("native.peek", "Peek"), ("native.find", "Find"), ("native.disk", "Disk")] {
+            let app = Target { id: id.into(), version: "0.0.0".into(), channel: Channel::Preview };
+            let existing = select(&app, data).unwrap().unwrap();
+            assert_eq!(existing.name, format!("{name}-Preview-Setup-0.1.0-x64.exe"));
+            assert!(existing.fresh && !existing.migration);
+            let mut future = release(&app, "0.1.1", b"tools");
+            future["tag_name"] = json!("light-v0.3.6");
+            assert_eq!(pick(&app, vec![future]).unwrap().unwrap().version, "0.1.1");
+            assert!(select(&Target { version: "0.1.0".into(), ..app }, data).unwrap().is_none());
         }
-        let rows = vec![release(&rebuilt, "0.3.69", b"other"), old, new];
-        assert_eq!(pick(&light, rows.clone()).unwrap().unwrap().version, "0.3.6");
-        assert_eq!(pick(&rebuilt, rows).unwrap().unwrap().version, "0.3.69");
     }
 
     #[test]
-    fn fresh_install_offers_full_path_not_the_superseded_package() {
+    fn published_path_resolver_matrix() {
+        // Trimmed public GitHub response: latest Path, last Path, and original tools.
+        let data = include_bytes!("testdata/path-releases.json").as_slice();
+        for (version, channel, fresh, migration) in [
+            ("0.0.0", Channel::for_fresh_install("native.path"), true, false),
+            ("0.3.69", Channel::for_installed_path(true), false, false),
+            ("0.3.1", Channel::for_installed_path(false), false, true),
+            ("0.3.5", Channel::for_installed_path(false), false, true),
+        ] {
+            let t = Target { version: version.into(), ..path(channel) };
+            let offer = select(&t, data).unwrap().unwrap();
+            assert_eq!(offer.name, "Path-Rebuilt-Preview-Setup-0.3.70.exe");
+            assert_eq!(offer.version, "0.3.70");
+            assert_eq!((offer.fresh, offer.migration), (fresh, migration));
+        }
+        for version in ["0.3.70", "0.3.71"] {
+            let t = Target { version: version.into(), ..path(Channel::for_installed_path(true)) };
+            assert!(select(&t, data).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn local_path_switch_requires_both_known_installations_and_no_downgrade() {
+        for (old, already_full, new, offered) in [
+            ("0.3.5", false, "", false),        // old only
+            ("0.3.5", false, "0.3.70", true),   // both, with old selected
+            ("", false, "0.3.70", false),       // unknown or absent old install
+            ("0.3.69", true, "0.3.70", false),   // full already selected
+            ("0.3.71", false, "0.3.70", false), // no downgrade
+            ("0.3.70", false, "0.3.70", false), // no tie
+        ] {
+            assert_eq!(path_switch_allowed(old, already_full, new), offered);
+        }
+    }
+
+    #[test]
+    fn path_never_falls_back_to_obsolete_or_unverified_installer() {
+        let mut rows: Vec<Value> = serde_json::from_slice(include_bytes!("testdata/path-releases.json")).unwrap();
         let fresh = Target { id: "native.path".into(), version: "0.0.0".into(),
             channel: Channel::for_fresh_install("native.path") };
-        let light = path(Channel::Preview);
-        let rebuilt = path(Channel::Rebuilt);
-        let old = release(&light,"0.3.5",b"old");
-        let new = release(&rebuilt,"0.3.70",b"full");
-        let offer=pick(&fresh,vec![old.clone(),new.clone()]).unwrap().unwrap();
-        assert_eq!(offer.name,"Path-Rebuilt-Preview-Setup-0.3.70.exe");
+        let old = rows.last().unwrap().clone();
+        assert_eq!(pick(&fresh, vec![old]).unwrap_err(), "На GitHub нет совместимого установщика Path");
+        rows[0]["assets"][0]["digest"] = Value::Null;
+        assert_eq!(pick(&fresh, rows).unwrap_err(), UNVERIFIED);
+    }
+
+    #[test]
+    #[ignore = "uses the anonymous GitHub API"]
+    fn probe_path_endpoint() {
+        let client = Client::new();
+        let fresh = Target { id: "native.path".into(), version: "0.0.0".into(),
+            channel: Channel::for_fresh_install("native.path") };
+        let offer = client.check(&fresh).expect("anonymous public feed").expect("full Path");
+        assert!(offer.name.starts_with("Path-Rebuilt-Preview-Setup-"));
         assert!(offer.fresh && !offer.migration);
-        assert!(pick(&fresh,vec![old.clone()]).is_err());
-        assert_eq!(pick(&light,vec![old.clone(),new.clone()]).unwrap().unwrap().name,"Path-Preview-Setup-0.3.5-x64.exe");
-        assert!(!pick(&rebuilt,vec![old.clone(),new.clone()]).unwrap().unwrap().fresh);
-        assert!(pick(&path(Channel::Legacy),vec![old,new]).unwrap().unwrap().migration);
-        assert_eq!(Channel::for_fresh_install("native.peek"), Channel::Preview);
+        let target = Target { version: "0.3.5".into(), channel: Channel::for_installed_path(false), ..fresh };
+        let upgrade = client.check(&target).unwrap().expect("manual migration");
+        assert_eq!(upgrade.name, offer.name);
+        assert!(upgrade.migration && !upgrade.fresh);
+        println!("{}: {} bytes, sha256 {}", offer.name, offer.size, offer.sha256);
     }
 }
