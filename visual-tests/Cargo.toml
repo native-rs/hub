@@ -1,0 +1,13 @@
+[package]
+name = "hub-visual-check"
+version = "0.6.5"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
+native-ui = {path="../vendor/native-ui",features=["gpui"]}
+async-channel = "2"
+serde_json = "1"

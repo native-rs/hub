@@ -117,10 +117,24 @@ pub(crate) fn pressable(
         .hover(move |s| s.bg(fill(hover.fill)))
         .active(move |s| s.bg(fill(pressed.fill)));
     if let Some(on_click) = on_click {
-        element = element.on_click(move |event, window, cx| {
-            cx.stop_propagation();
-            on_click(event, window, cx)
-        });
+        let activate = on_click.clone();
+        element = element
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                on_click(event, window, cx)
+            })
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let mods = event.keystroke.modifiers;
+                if focus.is_focused(window)
+                    && !event.is_held
+                    && !mods.control
+                    && !mods.alt
+                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                {
+                    cx.stop_propagation();
+                    activate(&ClickEvent::default(), window, cx);
+                }
+            });
     }
     element
 }
@@ -131,6 +145,7 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     kind: ButtonKind,
+    hub_row: bool,
     icon: Option<Icon>,
     state: Interaction,
     focus: Option<(FocusHandle, bool)>,
@@ -144,6 +159,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             kind: ButtonKind::Quiet,
+            hub_row: false,
             icon: None,
             state: Interaction::default(),
             focus: None,
@@ -185,6 +201,11 @@ impl Button {
         self
     }
 
+    pub fn hub_row(mut self) -> Self {
+        self.hub_row = true;
+        self
+    }
+
     /// The action is running: the button cannot be pressed again until it ends.
     pub fn busy(mut self, busy: bool) -> Self {
         self.state.busy = busy;
@@ -222,9 +243,18 @@ impl RenderOnce for Button {
             window,
             cx,
         )
-        .h(dip(theme.metrics.button_height))
+        .h(if self.hub_row {
+            px(29.)
+        } else {
+            dip(theme.metrics.button_height)
+        })
         .max_w_full()
-        .px(dip(padding))
+        .px(if self.hub_row { px(8.) } else { dip(padding) })
+        .when(self.hub_row, |d| d.w(px(94.)).justify_center())
+        .when(
+            self.hub_row && self.kind == ButtonKind::Quiet && !self.state.disabled,
+            |d| d.bg(gpui_rgb(theme.colors.paper)),
+        )
         .gap(dip(theme.metrics.gap_sm))
         .children(self.icon.map(|icon| icon_in(icon, paint.text, cx)))
         .child(div().min_w_0().truncate().child(self.label))

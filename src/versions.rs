@@ -173,7 +173,7 @@ pub fn target(
         let Some(app) = catalog.find(id) else {
             // Only official packages can be installed from the network.
             return crate::packages::ids().iter().any(|key| key == id).then(|| Target {
-                id: id.into(), version: "0.0.0".into(), channel: Preview,
+                id: id.into(), version: "0.0.0".into(), channel: crate::releases::Channel::for_fresh_install(id),
             });
         };
         let version = version(&app)?;

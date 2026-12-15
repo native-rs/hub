@@ -65,6 +65,7 @@ pub struct NavItem {
     icon: Icon,
     label: SharedString,
     badge: Option<SharedString>,
+    help: Option<SharedString>,
 }
 
 impl NavItem {
@@ -73,7 +74,13 @@ impl NavItem {
             icon,
             label: label.into(),
             badge: None,
+            help: None,
         }
+    }
+
+    pub fn help(mut self, text: impl Into<SharedString>) -> Self {
+        self.help = Some(text.into());
+        self
     }
 
     /// A count at the right of the entry.
@@ -91,6 +98,7 @@ pub struct Navigation {
     items: Vec<NavItem>,
     current: Option<usize>,
     rail: bool,
+    compact_hub: bool,
     on_select: Option<Handler<usize>>,
 }
 
@@ -102,6 +110,7 @@ impl Navigation {
             items,
             current: None,
             rail: false,
+            compact_hub: false,
             on_select: None,
         }
     }
@@ -109,6 +118,11 @@ impl Navigation {
     /// A small heading above the group.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn compact_hub(mut self) -> Self {
+        self.compact_hub = true;
         self
     }
 
@@ -137,6 +151,7 @@ impl RenderOnce for Navigation {
         let len = self.items.len();
         let (state, roving, visible) = roving(&self.id, self.current.unwrap_or(0), len, window, cx);
         let rail = self.rail;
+        let compact_hub = self.compact_hub;
         let select = self.on_select.clone();
         let cursor = roving.cursor;
         let rows: Vec<_> = self
@@ -165,8 +180,12 @@ impl RenderOnce for Navigation {
                     .rounded(dip(m.control_radius))
                     .flex()
                     .items_center()
-                    .gap(dip(m.gap_md))
-                    .px(dip(m.gap_md) - dip(m.focus_width))
+                    .gap(if compact_hub { px(8.) } else { dip(m.gap_md) })
+                    .px(if compact_hub {
+                        px(9.)
+                    } else {
+                        dip(m.gap_md) - dip(m.focus_width)
+                    })
                     .when(rail, |s| s.justify_center().px_0())
                     .cursor_pointer()
                     .hover(move |s| s.bg(fill(hover.fill)))
@@ -181,10 +200,22 @@ impl RenderOnce for Navigation {
                         if interaction.selected { c.ink } else { c.muted },
                         cx,
                     ))
-                    .when(rail, |s| s.tooltip(tip(item.label.clone())))
+                    .when(rail || item.help.is_some(), |s| {
+                        s.tooltip(tip(item.help.clone().unwrap_or_else(|| item.label.clone())))
+                    })
                     .when(!rail, |s| {
                         s.child(div().flex_1().min_w_0().truncate().child(item.label))
-                            .children(item.badge.map(Badge::new))
+                            .children(item.badge.map(|value| {
+                                if compact_hub {
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(gpui_rgb(c.muted))
+                                        .child(value)
+                                        .into_any_element()
+                                } else {
+                                    Badge::new(value).into_any_element()
+                                }
+                            }))
                     })
             })
             .collect();
