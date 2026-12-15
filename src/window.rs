@@ -325,7 +325,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         online.installed(gone);
                                     } else {
                                         if gone && !online.pending() {
-                                            online.check(&catalog);
+                                            if preferences.automatic {
+                                                online.check(&catalog);
+                                            } else {
+                                                online.mark_stale();
+                                            }
                                         }
                                         status = match (was_replaced, gone) {
                                             (false, true) => "Приложение удалено",
@@ -1257,7 +1261,7 @@ impl Desktop {
                 && idle
             {
                 row = row.button("Повторить", false);
-                buttons.push(json!({"cmd":"check"}));
+                buttons.push(json!({"cmd":"check_updates"}));
             }
         }
         // Beside two buttons a narrow tile has room for the version only; "Открыть" already

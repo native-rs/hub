@@ -300,6 +300,10 @@ impl Online {
     pub fn due(&self) -> bool {
         !self.pending() && Instant::now() >= self.next
     }
+    /// Marks cached release offers as stale after local installations change without touching the network.
+    pub fn mark_stale(&mut self) {
+        self.checked = None;
+    }
     pub fn check(&mut self, c: &Catalog) -> &'static str {
         if self.pending() {
             return "Сначала заверши текущее действие";
