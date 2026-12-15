@@ -18,6 +18,15 @@ use windows_sys::{
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
     w,
 };
+/// True when `exe` is locked by a running process (`ERROR_SHARING_VIOLATION` = 32), not when an
+/// unelevated user simply lacks write permission to `Program Files` (`ERROR_ACCESS_DENIED` = 5).
+fn executable_in_use(exe: &std::path::Path) -> bool {
+    match std::fs::OpenOptions::new().write(true).open(exe) {
+        Ok(_) => false,
+        Err(e) => e.raw_os_error() == Some(32),
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Preferences {
     list: bool,
@@ -90,6 +99,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let mut previous = None;
                 let mut active: Option<(String, std::process::Child)> = None;
                 let mut removing: Option<std::path::PathBuf> = None;
+                // The earlier installation that the build being installed replaces.
+                let mut replacing: Option<(std::path::PathBuf, Vec<String>, std::path::PathBuf)> =
+                    None;
+                let mut replaced = false;
                 let prefs_path =
                     std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
                         .join("native/native.hub/catalog.json");
@@ -100,6 +113,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 crate::tray::set(preferences.tray, target as isize, &tray_send);
                 let mut online = online::Online::new(prefs_path.with_file_name("updates"));
+                let (saved_outcome, saved_old_hub) =
+                    online.take_saved_outcome(env!("CARGO_PKG_VERSION"));
+                let mut startup_status = saved_outcome.map(|(done, total)| {
+                    if done == total {
+                        "Все обновления установлены"
+                    } else if done == 0 {
+                        "Обновления не установлены"
+                    } else {
+                        "Часть обновлений не установлена"
+                    }
+                });
+                let mut restore_hub_startup = false;
+                if let Some((program, arguments, executable)) = saved_old_hub {
+                    restore_hub_startup = control::hub_startup_enabled(&executable);
+                    if let Ok(child) = std::process::Command::new(program).args(arguments).spawn() {
+                        active = Some((ID.to_owned(), child));
+                        removing = Some(executable);
+                        replaced = true;
+                    } else {
+                        restore_hub_startup = false;
+                    }
+                }
                 let mut core = control::Control::default();
                 core.sync(&catalog);
                 // Earlier versions kept this choice in Core, and Path, Flow, Run, Clip and Srez
@@ -137,8 +172,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         Duration::from_secs(2)
                     };
-                    let mut status = "";
-                    let mut refresh = match events.recv_timeout(delay) {
+                    let mut status = startup_status.take().unwrap_or("");
+                    let mut refresh = !status.is_empty()
+                        || match events.recv_timeout(delay) {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             if let Some(id) = core.pressed() {
@@ -218,14 +254,34 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if online.queued() {
                                 status = "Сначала заверши текущее действие"
                             } else if active.is_none() {
-                                match online.launch(&catalog, &id, &version, false) {
-                                    Ok(child) => {
-                                        if id == ID {
-                                            crate::tray::quit(target as isize);
-                                        }
-                                        active = Some((id, child));
+                                let current = subscription.current();
+                                let old = current.apps.iter().find(|app| app.id == id).and_then(
+                                    |app| {
+                                        let (program, arguments) = crate::versions::former(app)?;
+                                        Some((program, arguments, app.executable.clone()))
+                                    },
+                                );
+                                // Its uninstaller does not close it, and it must not outlive
+                                // the new build.
+                                let busy = old.as_ref().is_some_and(|(.., exe)| {
+                                    executable_in_use(exe)
+                                });
+                                if busy {
+                                    status = "Сначала закрой приложение, в том числе в трее"
+                                } else {
+                                    if id == ID {
+                                        online.save_hub_cleanup(&version);
                                     }
-                                    Err(msg) => status = msg,
+                                    match online.launch(&catalog, &id, &version, false) {
+                                        Ok(child) => {
+                                            replacing = old;
+                                            if id == ID {
+                                                crate::tray::quit(target as isize);
+                                            }
+                                            active = Some((id, child));
+                                        }
+                                        Err(msg) => status = msg,
+                                    }
                                 }
                             }
                             true
@@ -242,10 +298,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 // they would drop its entry in Windows and leave the program behind.
                                 // A running program's file cannot be opened for writing.
                                 let busy = found.as_ref().is_some_and(|(_, arguments)| {
-                                    !arguments.contains(&"/silent")
-                                        && executable.as_ref().is_some_and(|exe| {
-                                            std::fs::OpenOptions::new().write(true).open(exe).is_err()
-                                        })
+                                    !arguments.iter().any(|a| a == "/silent")
+                                        && executable.as_ref().is_some_and(|exe| executable_in_use(exe))
                                 });
                                 match found.filter(|_| !busy).map(|(program, arguments)| {
                                     std::process::Command::new(program).args(arguments).spawn()
@@ -289,11 +343,31 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     if gone {
                                         clear_stale_registration(active_id, &executable);
                                     }
-                                    status = if gone {
-                                        "Приложение удалено"
+                                    let was_replaced = std::mem::take(&mut replaced);
+                                    if std::mem::take(&mut restore_hub_startup) && gone {
+                                        control::enable_own_startup();
+                                    }
+                                    if was_replaced && online.queued() {
+                                        online.installed(gone);
                                     } else {
-                                        "Удаление не завершилось. Закрой приложение и повтори."
-                                    };
+                                        if gone && !online.pending() {
+                                            if preferences.automatic {
+                                                online.check(&catalog);
+                                            } else {
+                                                online.mark_stale();
+                                            }
+                                        }
+                                        status = match (was_replaced, gone) {
+                                            (false, true) => "Приложение удалено",
+                                            (false, false) => {
+                                                "Удаление не завершилось. Закрой приложение и повтори."
+                                            }
+                                            (true, true) => "Установлена актуальная сборка, прежняя удалена",
+                                            (true, false) => {
+                                                "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
+                                            }
+                                        };
+                                    }
                                     active = None;
                                     refresh = true;
                                 } else {
@@ -304,9 +378,59 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         "Установка отменена или прервана"
                                     };
                                 }
-                                active = None;
-                                online.installed(ok);
+                                let id = active.take().map(|(id, _)| id).unwrap_or_default();
                                 refresh = true;
+                                if let Some((program, arguments, executable)) = replacing
+                                    .take()
+                                    .filter(|(.., old_exe)| {
+                                        ok && crate::versions::target(&catalog, &id).is_some_and(
+                                            |t| {
+                                                matches!(
+                                                    t.channel,
+                                                    crate::releases::Channel::Preview
+                                                        | crate::releases::Channel::Rebuilt
+                                                )
+                                            },
+                                        ) && catalog.find(&id).is_some_and(|new_app| {
+                                            new_app
+                                                .executable
+                                                .parent()
+                                                .zip(old_exe.parent())
+                                                .is_some_and(|(a, b)| {
+                                                    match (
+                                                        std::fs::canonicalize(a),
+                                                        std::fs::canonicalize(b),
+                                                    ) {
+                                                        (Ok(a), Ok(b)) => a != b,
+                                                        _ => !a
+                                                            .to_string_lossy()
+                                                            .eq_ignore_ascii_case(
+                                                                &b.to_string_lossy(),
+                                                            ),
+                                                    }
+                                                })
+                                        })
+                                    })
+                                {
+                                    match std::process::Command::new(program).args(arguments).spawn()
+                                    {
+                                        Ok(child) => {
+                                            active = Some((id, child));
+                                            removing = Some(executable);
+                                            replaced = true;
+                                            status = "";
+                                        }
+                                        Err(_) => {
+                                            if online.queued() {
+                                                online.installed(false);
+                                            } else {
+                                                status = "Актуальная сборка установлена. Прежнюю удали в «Приложениях» Windows."
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    online.installed(ok);
+                                }
                                 }
                             }
                         }
@@ -318,8 +442,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if online.queued() {
                             refresh = true;
                         }
-                        if let Some(started) = online.step(&catalog) {
-                            active = Some(started);
+                        if let Some((id, child, old)) = online.step(&catalog) {
+                            replacing = old;
+                            if id == ID {
+                                crate::tray::quit(target as isize);
+                            }
+                            active = Some((id, child));
                         }
                         if let Some((done, total)) = online.outcome() {
                             status = if done == total {
@@ -891,7 +1019,7 @@ impl Desktop {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(id, o)| *id != ID && o["fresh"] != true && o["migration"] != true)
+            .filter(|(_, o)| o["fresh"] != true)
             .count();
         let mut commands = vec![
             BarCommand::new(Icon::ArrowSync, "Проверить")
@@ -1081,6 +1209,9 @@ impl Desktop {
         } else {
             &Value::Null
         };
+        let issue = online["issues"][&id].as_str();
+        let check_failed =
+            issue.is_some() || online["error"].is_string() || online["checked"].is_null();
         let badge = if installed {
             if enabled {
                 "Установлено"
@@ -1093,6 +1224,10 @@ impl Desktop {
             "В планах"
         } else if online["checking"] == true {
             "Проверка…"
+        } else if let Some(err) = issue {
+            err
+        } else if online["error"].is_string() || online["checked"].is_null() {
+            "Не проверено"
         } else {
             "Нет установщика"
         };
@@ -1140,6 +1275,14 @@ impl Desktop {
                     row = row.button(if installed { "Обновить" } else { "Установить" }, true);
                     buttons.push(json!({"ui":"ask","migration":remote["migration"],"action":{"cmd":"apply","id":id,"version":remote["version"]}}));
                 }
+            } else if !installed
+                && p["planned"] != true
+                && online["checking"] != true
+                && check_failed
+                && idle
+            {
+                row = row.button("Повторить", false);
+                buttons.push(json!({"cmd":"check_updates"}));
             }
         }
         // Beside two buttons a narrow tile has room for the version only; "Открыть" already
@@ -1318,7 +1461,9 @@ impl Desktop {
             );
         }
         if asking {
-            let message = if self.local["migration"] == true {
+            let message = if self.local["migration"] == true && id != "native.path" {
+                "Установится актуальная сборка, прежняя версия будет удалена. Настройки останутся. Сначала закрой приложение, в том числе в трее."
+            } else if self.local["migration"] == true {
                 "Path Rebuilt установится отдельно. Перед запуском мастера закройте обе версии Path."
             } else if id == ID {
                 "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте."

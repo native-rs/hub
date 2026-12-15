@@ -102,6 +102,32 @@ impl Startup {
         Ok(())
     }
 }
+/// Whether sign-in startup is currently registered for the given Hub executable.
+pub fn hub_startup_enabled(executable: &std::path::Path) -> bool {
+    let hub = Installation {
+        id: ID.into(),
+        executable: executable.to_path_buf(),
+        name: "Hub".into(),
+        enabled: true,
+        actions: vec![],
+    };
+    Startup::new(&hub).is_some_and(|entry| entry.state() == Ok(true))
+}
+/// Enables sign-in startup for the currently running Hub executable (used after migrating from Stable Hub).
+pub fn enable_own_startup() {
+    if let Ok(executable) = std::env::current_exe() {
+        let hub = Installation {
+            id: ID.into(),
+            executable,
+            name: "Hub".into(),
+            enabled: true,
+            actions: vec![],
+        };
+        if let Some(entry) = Startup::new(&hub) {
+            let _ = entry.set(true);
+        }
+    }
+}
 /// Invoked by the Hub uninstaller. Other applications retain their own sign-in choices.
 pub fn remove_own_startup() {
     if let Ok(executable) = std::env::current_exe() {

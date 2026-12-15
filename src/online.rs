@@ -19,6 +19,17 @@ use std::{
 
 type Offers = BTreeMap<String, Offer>;
 type Issues = BTreeMap<String, &'static str>;
+type Failures = BTreeMap<String, String>;
+pub type Replacement = (PathBuf, Vec<String>, PathBuf);
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedOutcome {
+    done: usize,
+    total: usize,
+    expected_hub: String,
+    failures: Failures,
+    #[serde(default)]
+    old_hub: Option<Replacement>,
+}
 enum Event {
     Checked(Offers, Issues),
     Progress(u8),
@@ -43,7 +54,7 @@ pub struct Online {
     queue: VecDeque<String>,
     total: usize,
     done: usize,
-    failures: Issues,
+    failures: Failures,
 }
 impl Online {
     pub fn new(folder: PathBuf) -> Self {
@@ -92,7 +103,7 @@ impl Online {
             queue: VecDeque::new(),
             total: 0,
             done: 0,
-            failures: Issues::new(),
+            failures: Failures::new(),
         }
     }
     pub fn state(&self) -> Value {
@@ -107,19 +118,21 @@ impl Online {
     pub fn queued(&self) -> bool {
         !self.queue.is_empty()
     }
-    /// "Обновить всё": every installed application with a newer release, one after another and without a
-    /// wizard. Hub updates itself apart (it has to close), and a move from an old installer or a first
-    /// install stays a deliberate click.
+    /// "Обновить всё": every installed application with a newer release, including legacy
+    /// installations and Light Path -> Rebuilt, one after another without a wizard. Hub updates
+    /// itself last and shows the saved batch outcome after restarting.
     pub fn start_all(&mut self) -> &'static str {
         if self.pending() {
             return "Сначала заверши текущее действие";
         }
-        self.queue = self
+        let mut list: Vec<String> = self
             .offers
             .iter()
-            .filter(|(id, o)| batchable(id, o))
+            .filter(|(_, o)| batchable(o))
             .map(|(id, _)| id.clone())
             .collect();
+        list.sort_by_key(|id| id == "native.hub");
+        self.queue = list.into();
         self.total = self.queue.len();
         self.done = 0;
         self.failures.clear();
@@ -131,15 +144,38 @@ impl Online {
     }
     /// Moves the queue on while nothing is being installed: starts the next download, or the installer of
     /// what has just been downloaded.
-    pub fn step(&mut self, c: &Catalog) -> Option<(String, Child)> {
+    pub fn step(&mut self, c: &Catalog) -> Option<(String, Child, Option<Replacement>)> {
         while let Some(id) = self.queue.front().cloned() {
             if self.checking || self.downloading.is_some() {
                 return None;
             }
             if let Some(version) = self.ready.as_ref().map(|r| r.offer.version.clone()) {
+                let old = if id == "native.hub" {
+                    None
+                } else {
+                    c.find(&id).and_then(|app| {
+                        versions::former(&app)
+                            .map(|(program, arguments)| (program, arguments, app.executable))
+                    })
+                };
+                if let Some((_, ref arguments, ref old_exe)) = old
+                    && !arguments.iter().any(|a| a == "/silent")
+                    && in_use(old_exe)
+                {
+                    self.fail("Закрой приложение и повтори обновление");
+                    continue;
+                }
+                if id == "native.hub" {
+                    self.save_outcome(&version);
+                }
                 match self.launch(c, &id, &version, true) {
-                    Ok(child) => return Some((id, child)),
-                    Err(e) => self.fail(e),
+                    Ok(child) => return Some((id, child, old)),
+                    Err(e) => {
+                        if id == "native.hub" {
+                            let _ = std::fs::remove_file(self.outcome_path());
+                        }
+                        self.fail(e);
+                    }
                 }
                 continue;
             }
@@ -157,7 +193,7 @@ impl Online {
     }
     fn fail(&mut self, reason: &'static str) {
         if let Some(id) = self.queue.pop_front() {
-            self.failures.insert(id, reason);
+            self.failures.insert(id, reason.to_owned());
         }
         self.ready = None;
     }
@@ -167,7 +203,7 @@ impl Online {
         match self.queue.pop_front() {
             Some(_) if ok => self.done += 1,
             Some(id) => {
-                self.failures.insert(id, "Установка не завершилась");
+                self.failures.insert(id, "Установка не завершилась".to_owned());
             }
             None => {}
         }
@@ -179,6 +215,82 @@ impl Online {
         }
         Some((self.done, std::mem::take(&mut self.total)))
     }
+    fn outcome_path(&self) -> PathBuf {
+        self.folder.with_file_name("batch-outcome.json")
+    }
+    fn save_outcome(&self, expected_hub: &str) {
+        self.write_outcome(SavedOutcome {
+            done: self.done,
+            total: self.total,
+            expected_hub: expected_hub.to_owned(),
+            failures: self.failures.clone(),
+            old_hub: versions::former_hub(),
+        });
+    }
+    /// Persists the old Stable Hub uninstaller for a single-click migration to Preview Hub.
+    pub fn save_hub_cleanup(&self, expected_hub: &str) {
+        let Some(old_hub) = versions::former_hub() else {
+            return;
+        };
+        self.write_outcome(SavedOutcome {
+            done: 0,
+            total: 0,
+            expected_hub: expected_hub.to_owned(),
+            failures: Failures::new(),
+            old_hub: Some(old_hub),
+        });
+    }
+    fn write_outcome(&self, saved: SavedOutcome) {
+        let path = self.outcome_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(bytes) = serde_json::to_vec(&saved) {
+            let _ = std::fs::write(path, bytes);
+        }
+    }
+    /// Restores and clears the batch summary and any pending Stable Hub cleanup saved before restart.
+    pub fn take_saved_outcome(
+        &mut self,
+        current_hub_version: &str,
+    ) -> (Option<(usize, usize)>, Option<Replacement>) {
+        let path = self.outcome_path();
+        let Ok(bytes) = std::fs::read(&path) else {
+            return (None, None);
+        };
+        let _ = std::fs::remove_file(&path);
+        let Ok(mut saved) = serde_json::from_slice::<SavedOutcome>(&bytes) else {
+            return (None, None);
+        };
+        let updated = current_hub_version == saved.expected_hub;
+        let old_hub = if updated {
+            saved.old_hub.filter(|(.., old_exe)| {
+                std::env::current_exe().ok().is_some_and(|cur| {
+                    cur.parent()
+                        .zip(old_exe.parent())
+                        .is_some_and(|(a, b)| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+                            (Ok(a), Ok(b)) => a != b,
+                            _ => !a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+                        })
+                })
+            })
+        } else {
+            None
+        };
+        if saved.total == 0 {
+            return (None, old_hub);
+        }
+        let done = if updated {
+            saved.done + 1
+        } else {
+            saved
+                .failures
+                .insert("native.hub".to_owned(), "Установка не завершилась".to_owned());
+            saved.done
+        };
+        self.failures = saved.failures;
+        (Some((done, saved.total)), old_hub)
+    }
     pub fn pending(&self) -> bool {
         self.busy() || self.ready.is_some()
     }
@@ -187,6 +299,10 @@ impl Online {
     }
     pub fn due(&self) -> bool {
         !self.pending() && Instant::now() >= self.next
+    }
+    /// Marks cached release offers as stale after local installations change without touching the network.
+    pub fn mark_stale(&mut self) {
+        self.checked = None;
     }
     pub fn check(&mut self, c: &Catalog) -> &'static str {
         if self.pending() {
@@ -349,6 +465,9 @@ impl Online {
         let mut installer = Command::new(path);
         if quiet {
             installer.args(QUIET);
+            if id == "native.hub" {
+                installer.arg("/launch");
+            }
         }
         let child = installer
             .current_dir(ready.dir.path())
@@ -383,10 +502,67 @@ fn closes_application(installer: &std::path::Path) -> bool {
         .and_then(|mut f| f.seek(SeekFrom::End(-8)).and_then(|_| f.read_exact(&mut end)))
         .is_ok_and(|_| &end == b"NATIVE\x01\0")
 }
-/// Windows refuses write access to the file of a running program.
+/// Windows returns ERROR_SHARING_VIOLATION (32) when an executable is currently running.
 fn in_use(executable: &std::path::Path) -> bool {
-    executable.is_file() && std::fs::OpenOptions::new().write(true).open(executable).is_err()
+    executable.is_file()
+        && matches!(
+            std::fs::OpenOptions::new().write(true).open(executable),
+            Err(e) if e.raw_os_error() == Some(32)
+        )
 }
-fn batchable(id: &str, o: &Offer) -> bool {
-    id != "native.hub" && !o.fresh && !o.migration
+fn batchable(o: &Offer) -> bool {
+    !o.fresh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::releases::{Channel, Target};
+
+    fn offer(id: &str, version: &str, channel: Channel, migration: bool, fresh: bool) -> Offer {
+        Offer {
+            target: Target { id: id.into(), version: "0.1.0".into(), channel },
+            version: version.into(),
+            size: 1024,
+            migration,
+            fresh,
+            asset: 1,
+            sha256: "0".repeat(64),
+            name: "setup.exe".into(),
+        }
+    }
+
+    #[test]
+    fn start_all_includes_migrations_and_places_hub_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut online = Online::new(dir.path().join("updates"));
+        online.offers.insert("native.hub".into(), offer("native.hub", "0.6.5", Channel::Preview, false, false));
+        online.offers.insert("native.srez".into(), offer("native.srez", "0.1.17", Channel::Former, true, false));
+        online.offers.insert("native.path".into(), offer("native.path", "0.3.70", Channel::Legacy, true, false));
+        online.offers.insert("native.peek".into(), offer("native.peek", "0.3.5", Channel::Preview, false, true));
+
+        assert_eq!(online.start_all(), "");
+        let order: Vec<&str> = online.queue.iter().map(String::as_str).collect();
+        assert_eq!(order, vec!["native.path", "native.srez", "native.hub"]);
+        assert_eq!(online.total, 3);
+    }
+
+    #[test]
+    fn saved_outcome_restores_summary_after_hub_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut before = Online::new(dir.path().join("updates"));
+        before.done = 2;
+        before.total = 3;
+        before.save_outcome("0.6.5");
+
+        let mut after_ok = Online::new(dir.path().join("updates"));
+        assert_eq!(after_ok.take_saved_outcome("0.6.5").0, Some((3, 3)));
+        assert!(after_ok.failures.is_empty());
+        assert_eq!(after_ok.take_saved_outcome("0.6.5").0, None);
+
+        before.save_outcome("0.6.5");
+        let mut after_fail = Online::new(dir.path().join("updates"));
+        assert_eq!(after_fail.take_saved_outcome("0.6.4").0, Some((2, 3)));
+        assert!(after_fail.failures.contains_key("native.hub"));
+    }
 }

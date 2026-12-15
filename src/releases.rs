@@ -22,6 +22,8 @@ pub enum Channel {
     Preview,
     Rebuilt,
     Legacy,
+    /// Installed by the wizard an application had before its Preview builds.
+    Former,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Target {
@@ -40,7 +42,8 @@ impl Target {
     }
     fn name(&self, v: &str) -> Result<String> {
         use Channel::*;
-        Ok(match (self.repo()?, self.channel) {
+        let channel = if self.channel == Former { Preview } else { self.channel };
+        Ok(match (self.repo()?, channel) {
             ("path", Preview) => {
                 let app = match self.id.as_str() {
                     "native.peek" => "Peek",
@@ -88,7 +91,7 @@ pub struct Offer {
     #[serde(skip)]
     pub target: Target,
     #[serde(skip)]
-    asset: u64,
+    pub(crate) asset: u64,
     pub version: String,
     pub size: u64,
     pub migration: bool,
@@ -100,6 +103,12 @@ pub struct Offer {
 }
 fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
     let installed = number(&t.version).ok_or("Неизвестная версия")?;
+    // An installation from before Preview/Rebuilt is replaced by the current build whatever its number.
+    let installed = if matches!(t.channel, Channel::Former | Channel::Legacy) {
+        number("0.0.0").unwrap()
+    } else {
+        installed
+    };
     let mut raw = vec![];
     source
         .take(MAX_META + 1)
@@ -170,7 +179,7 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
             size: a.size,
             sha256: digest.to_ascii_lowercase(),
             name,
-            migration: t.channel == Channel::Legacy,
+            migration: matches!(t.channel, Channel::Legacy | Channel::Former),
             fresh: t.version == "0.0.0",
         });
         incomplete = false;
@@ -403,10 +412,22 @@ mod tests {
         r["draft"] = json!(true);
         assert!(pick(&t, vec![r]).is_err());
         assert!(
-            pick(&t, vec![release(&t, "0.3.1", b"old")])
+            pick(&path(Channel::Rebuilt), vec![release(&t, "0.3.1", b"old")])
                 .unwrap()
                 .is_none()
         );
+    }
+    #[test]
+    fn former_installation_moves_to_the_preview_build() {
+        let t = Target { id: "native.srez".into(), version: "0.1.12".into(), channel: Channel::Former };
+        let mut pre = release(&t, "0.1.17", b"x");
+        pre["prerelease"] = json!(true);
+        let found = pick(&t, vec![pre.clone()]).unwrap().unwrap();
+        assert_eq!(found.name, "Srez-Preview-Setup-0.1.17-x64.exe");
+        assert!(found.migration);
+        // Also when the earlier installation carries the higher number.
+        let t = Target { version: "9.0.0".into(), ..t };
+        assert_eq!(pick(&t, vec![pre]).unwrap().unwrap().version, "0.1.17");
     }
     #[test]
     fn stable_does_not_take_a_prerelease() {
