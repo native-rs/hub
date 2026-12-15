@@ -64,6 +64,11 @@ enum Command {
         version: String,
     },
     #[cfg(windows)]
+    SwitchPath {
+        old_version: String,
+        version: String,
+    },
+    #[cfg(windows)]
     Remove {
         id: String,
     },
@@ -118,6 +123,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         | Command::UpdateAll
         | Command::Apply { .. }
         | Command::Remove { .. }
+        | Command::SwitchPath { .. }
         | Command::Preferences { .. } => {
             return Err(io::ErrorKind::InvalidInput.into());
         }

@@ -248,6 +248,9 @@ impl Online {
         if self.occupied() {
             return "Сначала заверши текущее действие";
         }
+        if id == "native.path" && versions::path_switch(c).is_some() {
+            return "Полный Path уже установлен. Переключи его в Hub.";
+        }
         let Some(o) = self
             .offers
             .get(id)
@@ -339,6 +342,9 @@ impl Online {
             || versions::target(c, id).as_ref() != Some(&o.target)
         {
             return Err("Установка изменилась. Проверь обновления заново.");
+        }
+        if o.migration && versions::path_switch(c).is_some() {
+            return Err("Полный Path уже установлен. Переключи его в Hub.");
         }
         let path = ready.dir.path().join(&o.name);
         let _guard = packages::check_file(&path, o.size, &o.sha256)

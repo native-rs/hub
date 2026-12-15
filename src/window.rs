@@ -218,6 +218,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             true
                         }
+                        Ok(Command::SwitchPath { old_version, version }) => {
+                            status = if active.is_some() || online.pending() {
+                                "Сначала заверши текущее действие"
+                            } else {
+                                match crate::versions::switch_path(&catalog, &old_version, &version) {
+                                    Ok(()) => {
+                                        online.invalidate(&catalog);
+                                        "Hub теперь открывает актуальный Path"
+                                    }
+                                    Err(message) => message,
+                                }
+                            };
+                            true
+                        }
                         Ok(Command::Remove { id }) => {
                             if active.is_some() || online.busy() {
                                 status = "Сначала заверши текущее действие"
@@ -388,7 +402,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .filter(|app| crate::versions::uninstaller(app).is_some())
                         .map(|app| &app.id)
                         .collect();
-                    let payload = serde_json::json!({"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
+                    let path_switch = crate::versions::path_switch(&catalog).map(|p| {
+                        serde_json::json!({"old_version": p.old_version, "version": p.version})
+                    });
+                    let payload = serde_json::json!({"path_switch":path_switch,"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;
                     }
