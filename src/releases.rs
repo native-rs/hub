@@ -23,6 +23,14 @@ pub enum Channel {
     Rebuilt,
     Legacy,
 }
+impl Channel {
+    // A clean install uses the full current Path distribution. Its companion
+    // installers in the same repository are still independently versioned.
+    pub(crate) fn for_fresh_install(id: &str) -> Self {
+        if id == "native.path" { Self::Rebuilt } else { Self::Preview }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Target {
     pub id: String,
@@ -604,5 +612,23 @@ mod tests {
         let rows = vec![release(&rebuilt, "0.3.69", b"other"), old, new];
         assert_eq!(pick(&light, rows.clone()).unwrap().unwrap().version, "0.3.6");
         assert_eq!(pick(&rebuilt, rows).unwrap().unwrap().version, "0.3.69");
+    }
+
+    #[test]
+    fn fresh_install_offers_full_path_not_the_superseded_package() {
+        let fresh = Target { id: "native.path".into(), version: "0.0.0".into(),
+            channel: Channel::for_fresh_install("native.path") };
+        let light = path(Channel::Preview);
+        let rebuilt = path(Channel::Rebuilt);
+        let old = release(&light,"0.3.5",b"old");
+        let new = release(&rebuilt,"0.3.70",b"full");
+        let offer=pick(&fresh,vec![old.clone(),new.clone()]).unwrap().unwrap();
+        assert_eq!(offer.name,"Path-Rebuilt-Preview-Setup-0.3.70.exe");
+        assert!(offer.fresh && !offer.migration);
+        assert!(pick(&fresh,vec![old.clone()]).is_err());
+        assert_eq!(pick(&light,vec![old.clone(),new.clone()]).unwrap().unwrap().name,"Path-Preview-Setup-0.3.5-x64.exe");
+        assert!(!pick(&rebuilt,vec![old.clone(),new.clone()]).unwrap().unwrap().fresh);
+        assert!(pick(&path(Channel::Legacy),vec![old,new]).unwrap().unwrap().migration);
+        assert_eq!(Channel::for_fresh_install("native.peek"), Channel::Preview);
     }
 }
