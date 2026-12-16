@@ -73,6 +73,13 @@ foreach($entry in $protected.GetEnumerator()){
     $null=New-Item -ItemType Directory -Force -Path (Split-Path $entry.Value)
     [IO.File]::WriteAllText($entry.Value,"inert fixture: $($entry.Key)")
 }
+function Read-ExactRun([string]$name) {
+    $subkey=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+    if ($subkey) {
+        try { $subkey.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+        finally { $subkey.Dispose() }
+    }
+}
 function Snapshot {
     $row=if(Test-Path -LiteralPath $key){Get-ItemProperty -LiteralPath $key | Select-Object DisplayVersion,InstallLocation,UninstallString,Publisher}
     $guard=[ordered]@{}
@@ -81,8 +88,8 @@ function Snapshot {
         Registry=$row; OldRemover=Sha $oldUninstaller; OldLog=Sha $oldLog
         Hub=Sha $hub; OwnedLicense=Sha (Join-Path $dir 'gpui-apache.txt')
         Marker=Sha $marker; Link=Sha $link[0].FullName
-        OwnRun=(Get-ItemPropertyValue $run -Name 'native.hub' -ErrorAction SilentlyContinue)
-        OtherRun=(Get-ItemPropertyValue $run -Name 'NativeQaUnrelated' -ErrorAction SilentlyContinue)
+        OwnRun=(Read-ExactRun 'native.hub')
+        OtherRun=(Read-ExactRun 'NativeQaUnrelated')
         Protected=$guard
     }
 }

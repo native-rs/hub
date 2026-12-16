@@ -4,27 +4,9 @@ on:
     branches: [qa/hub-old-uninstaller-new-payload]
 permissions:
   contents: read
+  actions: read
 jobs:
-  pinned-payload:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: |
-          set -euo pipefail
-          curl --fail --location --retry 2 --max-time 120 --output "$RUNNER_TEMP/preview.exe" "https://github.com/native-rs/hub/releases/download/v0.6.7/Hub-Preview-Setup-0.6.7-x64.exe"
-          python3 scripts/qa-hub-published-payload.py "$RUNNER_TEMP/preview.exe" verified
-      - uses: actions/upload-artifact@v5
-        with:
-          name: exact-hub-payload-only-067
-          path: verified/Hub.exe
-          if-no-files-found: error
-          retention-days: 7
-
   uninstall:
-    needs: pinned-payload
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -35,6 +17,8 @@ jobs:
         with:
           name: exact-hub-payload-only-067
           path: verified
+          run-id: 49800702964
+          github-token: ${{ github.token }}
       - run: ./scripts/qa-hub-original-uninstaller.ps1 verified/Hub.exe
         shell: pwsh
       - uses: actions/upload-artifact@v5
