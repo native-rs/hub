@@ -1,0 +1,29 @@
+name: Hub lifecycle review, exact fixtures and GPUI entry point
+on:
+  push:
+    branches: [qa/hub-owned-lifecycle-observations]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-owned-lifecycle-observations'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build opt-in review Hub only
+        shell: pwsh
+        run: cargo +1.100.1 build --locked --features owned-lifecycle-review
+      - name: Check official pin matches and exercise the real GUI populated by the worker
+        shell: pwsh
+        run: ./scripts/qa-lifecycle-review.ps1
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: lifecycle-observations
+          path: lifecycle-evidence/
+          retention-days: 7
+          if-no-files-found: warn
