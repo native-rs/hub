@@ -1,0 +1,36 @@
+name: Hub manual Pack transition QA
+on:
+  push:
+    branches: [qa/pack-inno-transition-gui]
+permissions:
+  contents: read
+jobs:
+  legacy:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/pack-inno-transition-gui'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build Windows resources, test selector and complete Hub
+        shell: pwsh
+        run: |
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo +1.100.1 test --locked --release pack_inno_migration_only_offers_verified_stable_sdk_installer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.100.1 build --release --locked
+      - run: ./scripts/qa-pack-inno-transition.ps1 -Case inno010
+        shell: pwsh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: pack-inno-transition-gui
+          path: hub-gui-evidence/
+          retention-days: 7
+          if-no-files-found: warn

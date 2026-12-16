@@ -343,7 +343,10 @@ impl Online {
         {
             return Err("Установка изменилась. Проверь обновления заново.");
         }
-        if o.migration && versions::path_switch(c).is_some() {
+        if o.migration && quiet {
+            return Err("Для перехода на новую установку нужен мастер");
+        }
+        if id == "native.path" && o.migration && versions::path_switch(c).is_some() {
             return Err("Полный Path уже установлен. Переключи его в Hub.");
         }
         let path = ready.dir.path().join(&o.name);

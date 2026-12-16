@@ -534,7 +534,9 @@ impl Desktop {
             );
         }
         if asking {
-            let message = if self.local["migration"] == true {
+            let message = if self.local["migration"] == true && id == "native.pack" {
+                "Актуальный Pack использует другой установщик. Оставь папку по умолчанию, чтобы не затронуть старую установку. Hub не удалит старый Pack."
+            } else if self.local["migration"] == true {
                 "Мастер установит актуальный Path отдельно. Старая установка и её настройки останутся на месте. Если Hub продолжит открывать старый Path, нажми «Переключить»."
             } else if id == ID {
                 "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте."
@@ -544,7 +546,7 @@ impl Desktop {
                 "Откроется мастер установки. Остальные приложения из каталога установлены не будут."
             };
             let (title, label) = if self.local["migration"] == true {
-                ("Установить актуальный Path?".to_owned(), "Установить")
+                (format!("Установить актуальный {name}?"), "Установить")
             } else if installed {
                 (format!("Обновить {name}?"), "Обновить")
             } else {

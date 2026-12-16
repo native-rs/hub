@@ -196,6 +196,7 @@ pub fn target(
             {
                 Preview
             }
+            "native.pack" if version == "0.1.0" && installed_version(&app.executable, "native.Pack").is_some() => LegacyPack,
             _ => Stable,
         };
         (version, channel)

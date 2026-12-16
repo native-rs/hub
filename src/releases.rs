@@ -22,6 +22,7 @@ pub enum Channel {
     Preview,
     Rebuilt,
     Legacy,
+    LegacyPack,
 }
 impl Channel {
     // A clean install uses the full current Path distribution. Its companion
@@ -72,7 +73,7 @@ impl Target {
                 format!("Path-Rebuilt-Preview-Setup-{v}.exe")
             }
             ("run", Preview) => format!("Run-Preview-Setup-{v}-x64.exe"),
-            ("pack", Preview) => format!("Pack-Preview-Setup-{v}-x64.exe"),
+            ("pack", Preview | LegacyPack) => format!("Pack-Preview-Setup-{v}-x64.exe"),
             ("srez", Preview) => format!("Srez-Preview-Setup-{v}-x64.exe"),
             ("clip", Preview) => format!("Clip-Preview-Setup-{v}-x64.exe"),
             ("flow", Preview) => format!("Flow-Preview-Setup-{v}-x64.exe"),
@@ -134,7 +135,7 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
     let mut highest = installed;
     let mut incomplete = false;
     for r in releases {
-        if r.draft || (r.prerelease && t.channel == Channel::Stable) {
+        if r.draft || (r.prerelease && matches!(t.channel, Channel::Stable | Channel::LegacyPack)) {
             continue;
         }
         // Peek, Find and Disk have independent versions in the old shared release.
@@ -158,6 +159,11 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
             tag.to_owned()
         };
         let Some(parts) = number(&v) else { continue };
+        // 0.3.2 is the first regular release of the SDK Pack installer whose
+        // registration and install path are separate from Pack 0.1.0 (Inno).
+        if t.channel == Channel::LegacyPack && parts < [0, 3, 2] {
+            continue;
+        }
         let name = t.name(&v)?;
         let mut assets = r.assets.into_iter().filter(|a| a.name == name);
         let Some(a) = assets.next() else { continue };
@@ -190,7 +196,7 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
             size: a.size,
             sha256: digest.to_ascii_lowercase(),
             name,
-            migration: t.channel == Channel::Legacy,
+            migration: matches!(t.channel, Channel::Legacy | Channel::LegacyPack),
             fresh: t.version == "0.0.0",
         });
         incomplete = false;
@@ -407,6 +413,24 @@ mod tests {
     fn pick(t: &Target, rows: Vec<Value>) -> Result<Option<Offer>> {
         select(t, serde_json::to_vec(&rows).unwrap().as_slice())
     }
+    #[test]
+    fn pack_inno_migration_only_offers_verified_stable_sdk_installer() {
+        let target = Target {
+            id: "native.pack".into(),
+            version: "0.1.0".into(),
+            channel: Channel::LegacyPack,
+        };
+        let early = release(&target, "0.3.1", b"earlier layout");
+        let mut prerelease = release(&target, "0.4.0", b"future preview");
+        prerelease["prerelease"] = json!(true);
+        let mut wrong_layout = release(&target, "0.3.4", b"wrong installer");
+        wrong_layout["assets"][0]["name"] = json!("Pack-Setup-0.3.4-x64.exe");
+        let accepted = release(&target, "0.3.3", b"stable SDK");
+        let offer = pick(&target, vec![early, prerelease, wrong_layout, accepted]).unwrap().unwrap();
+        assert_eq!(offer.name, "Pack-Preview-Setup-0.3.3-x64.exe");
+        assert!(offer.migration && !offer.fresh);
+    }
+
     #[test]
     fn rebuilt_path_uses_its_own_channel() {
         let t = path(Channel::Legacy);
