@@ -1,0 +1,29 @@
+name: Hub 0.6.7 verified direct upgrade from exact 0.6.6 setups
+on:
+  push:
+    branches: [qa/hub-067-upgrade-exact-066]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-067-upgrade-exact-066'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [preview-066, inno-066]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: ${{ matrix.baseline == 'inno-066' && 'native-hub-setup' || 'preview-setup' }}
+          run-id: 49774229571
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Test upgrade, original shortcut, preferences and file state
+        shell: pwsh
+        run: ./scripts/qa-exact-066-upgrade.ps1 -Baseline ${{ matrix.baseline }} -CandidateDir candidate -HubSha256 7EB74D340425EB5C16D6BF7F9E915EC15190B91B4F808987C1BA40A4F1C32443
