@@ -1,0 +1,48 @@
+using System;
+using System.Runtime.InteropServices;
+
+public static class SetupIcons {
+    [DllImport("kernel32",CharSet=CharSet.Unicode)] static extern IntPtr LoadLibraryEx(string file, IntPtr zero, uint flags);
+    [DllImport("kernel32")] static extern bool FreeLibrary(IntPtr module);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr module, IntPtr resource, uint type, int x, int y, uint flags);
+    [DllImport("user32",EntryPoint="LoadImageW",CharSet=CharSet.Unicode)] static extern IntPtr LoadIconFile(IntPtr module, string path, uint type, int x, int y, uint flags);
+    [DllImport("user32",EntryPoint="GetClassLongPtrW")] static extern IntPtr GetClassLongPtr(IntPtr window,int index);
+    [DllImport("user32")] static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr value);
+    [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr window,int id);
+    [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32")] public static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32")] public static extern int GetWindowLongW(IntPtr window,int index);
+    [DllImport("user32")] public static extern IntPtr FindWindowW([MarshalAs(UnmanagedType.LPWStr)]string klass, IntPtr title);
+    public static void Click(IntPtr hwnd,int id) {
+        IntPtr button=GetDlgItem(hwnd,id), result;
+        if(!IsWindowVisible(button) || SendMessageTimeout(button,0xF5,IntPtr.Zero,IntPtr.Zero,2,3000,out result)==IntPtr.Zero)
+            throw new InvalidOperationException("Wizard button not visible/responsive: "+id);
+    }
+    public static IntPtr[] Read(string setup, string brandPath, IntPtr window) {
+        IntPtr module = LoadLibraryEx(setup,IntPtr.Zero,2);
+        if(module==IntPtr.Zero) throw new InvalidOperationException("Cannot load icon resource modules");
+        var icons = new IntPtr[6];
+        int offset=0;
+        try {
+            foreach (int side in new [] {16,32}) {
+                IntPtr setupIcon=LoadImage(module,(IntPtr)1,1,side,side,0);
+                IntPtr hubIcon=LoadIconFile(IntPtr.Zero,brandPath,1,side,side,0x10);
+                IntPtr windowIcon;
+                if(SendMessageTimeout(window,0x007F,(IntPtr)(side==16?0:1),IntPtr.Zero,2,3000,out windowIcon)==IntPtr.Zero)
+                    throw new InvalidOperationException("No WM_GETICON response.");
+                if(windowIcon==IntPtr.Zero) windowIcon=GetClassLongPtr(window,side==16?-34:-14);
+                if(setupIcon==IntPtr.Zero||hubIcon==IntPtr.Zero||windowIcon==IntPtr.Zero)
+                    throw new InvalidOperationException("Missing executable or window class icon at "+side);
+                icons[offset++]=setupIcon;
+                icons[offset++]=hubIcon;
+                icons[offset++]=windowIcon;
+            }
+            const int WS_EX_TOOLWINDOW=0x80;
+            if(!IsWindowVisible(window)||GetWindow(window,4)!=IntPtr.Zero||(GetWindowLongW(window,-20)&WS_EX_TOOLWINDOW)!=0)
+                throw new InvalidOperationException("Wizard is not an unowned visible taskbar window.");
+            return icons;
+        } finally { FreeLibrary(module); }
+    }
+}

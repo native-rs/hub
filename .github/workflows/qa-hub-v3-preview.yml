@@ -1,0 +1,84 @@
+name: Check Hub Preview V3 against published Hub 0.6.7 (no release)
+on:
+  push:
+    branches: [qa/hub-preview-v3-067]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: native-rs/sdk
+          ref: 52ce4ffde90170a72133e15d8b8c9ea291d740c9
+          path: sdk-v3
+          persist-credentials: false
+      - name: Prepare the pinned V3 installer and exact Hub 0.6.7 payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CARGO_PROFILE_DEV_DEBUG='0'
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/qa-hub-v3/overlay.py sdk-v3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item scripts/qa-hub-v3/extract.rs sdk-v3/crates/native-setup/examples/hub_067_qa_extract.rs
+          $original = "$env:RUNNER_TEMP/Hub-Preview-Setup-0.6.7-x64.exe"
+          Invoke-WebRequest 'https://github.com/native-rs/hub/releases/download/v0.6.7/Hub-Preview-Setup-0.6.7-x64.exe' -OutFile $original -MaximumRetryCount 2 -TimeoutSec 120
+          if ((Get-FileHash $original).Hash -ne '6fad51c4d6956f5c1524beb84625ea1ae7104f5bdf43374db3ac105b21fab438') { throw 'Unexpected public Preview digest' }
+          $stage = "$env:RUNNER_TEMP/hub-stage"
+          $stub = "$pwd/sdk-v3/target/debug/native-setup.exe"
+          New-Item 'candidate' -ItemType Directory -Force | Out-Null
+          $out = "$pwd/candidate/Hub-Preview-Setup-0.6.7-x64.exe"
+          $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
+          $manifest.version = '0.6.7'
+          $manifestFile = "$env:RUNNER_TEMP/hub-067-preview-manifest.json"
+          [IO.File]::WriteAllText($manifestFile, ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+          Push-Location sdk-v3
+          cargo +1.100.1 build --locked -p native-setup --bin native-setup --example hub_067_qa_extract
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "target/debug/examples/hub_067_qa_extract.exe" $original $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          if ((Get-FileHash "$stage/Hub.exe").Hash -ne '170A987237EF2BE4FCFDFE0DF46A28FCA1416B913C3364EDF06C342C2EC0EEFB') { throw 'Unexpected Hub.exe digest' }
+          $p = Start-Process $stub -ArgumentList @('pack','--manifest',$manifestFile,'--payload',$stage,'--out',$out) -Wait -PassThru
+          if ($p.ExitCode -or !(Get-Item $out).Length) { throw 'Could not pack candidate' }
+          Get-FileHash $out
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hub-preview-v3-067-qa-only
+          path: candidate/Hub-Preview-Setup-0.6.7-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  replay:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [preview-066, nsis-060, nsis-061]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: hub-preview-v3-067-qa-only
+          path: candidate
+      - name: Validate custom path, startup, busy refusal, interactive upgrade and branding
+        shell: pwsh
+        run: ./scripts/qa-hub-v3/replay.ps1 -Baseline '${{ matrix.baseline }}' -Candidate candidate/Hub-Preview-Setup-0.6.7-x64.exe
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: v3-preview-${{ matrix.baseline }}-screens
+          path: hub-v3-qa/
+          if-no-files-found: ignore
+          retention-days: 7
