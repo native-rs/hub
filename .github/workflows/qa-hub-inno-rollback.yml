@@ -2,6 +2,7 @@ name: Check exact Hub Inno failure recovery (fixture only)
 on:
   push:
     branches: [qa/hub-inno-rollback-067]
+    paths: [scripts/qa-hub-inno-rollback.ps1]
 permissions:
   contents: read
 jobs:
