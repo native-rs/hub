@@ -335,3 +335,42 @@ pub fn report(id: &str) -> Value {
         })),
     }).unwrap_or(Value::Null)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_the_two_pinned_pilot_ids_are_read() {
+        for denied in ["native.hub","native.path","native.srez","native.flow","other","native.pack\\.."] {
+            assert!(report(denied).is_null());
+        }
+    }
+
+    #[test]
+    #[ignore = "only exact public package fixtures on an isolated hosted Windows runner"]
+    fn hosted_receipts() {
+        assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(), Ok("github-hosted"));
+        let shell = report("native.shell");
+        let pack = report("native.pack");
+        println!("Shell observation: {shell}");
+        println!("Pack observation: {pack}");
+        assert_eq!(shell["version"], "0.1.0");
+        assert_eq!(shell["enablement"], "Не определено");
+        assert_eq!(shell["removal"], "Не разрешено: статус сеанса не проверен");
+        assert_eq!(pack["version"], "0.3.3");
+        assert_eq!(pack["enablement"], "Не поддерживается");
+        assert_eq!(pack["removal"], "Только через «Установленные приложения» Windows");
+    }
+
+    #[test]
+    #[ignore = "only exact public package fixture with a deliberately broken marker on hosted Windows"]
+    fn hosted_broken_marker() {
+        assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(), Ok("github-hosted"));
+        let result = report("native.shell");
+        println!("Refused observation: {result}");
+        assert_eq!(result["identity"], "Программа, маркер и регистрация не совпадают");
+        assert!(result["version"].is_null());
+        assert_eq!(result["enablement"], "Не определено");
+    }
+}
