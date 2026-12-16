@@ -1027,6 +1027,8 @@ impl Desktop {
                 reason.to_owned()
             } else if o["current"].as_array().is_some_and(|ids| ids.contains(&p["id"])) {
                 "Новых версий нет".to_owned()
+            } else if o["checking"] == true {
+                "Ожидает проверки".to_owned()
             } else {
                 "Не проверено · нажми F5".to_owned()
             }

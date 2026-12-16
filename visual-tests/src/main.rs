@@ -98,6 +98,7 @@ fn check_snapshots(
     press(app, handle, "ctrl-4");
     let mut before = fixture(theme);
     before["online"]["downloading"] = Value::Null;
+    before["online"]["current"] = json!(["native.path", "native.srez"]);
     let first = json!({"checking":true});
     win.update(app, |v,w,cx| {
         let mut data = before.clone();
