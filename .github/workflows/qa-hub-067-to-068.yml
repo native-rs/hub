@@ -1,0 +1,45 @@
+name: Hub 0.6.7 to exact 0.6.8 installer matrix
+on:
+  push:
+    branches: [qa/hub-067-to-068-exact]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-067-to-068-exact'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - baseline: inno-067
+            artifact: native-hub-setup
+            candidate: Hub-Setup-0.6.8-x64.exe
+            hash: 661d7d53b3f422d0aaaf27aa029401114def8136aebbb6788f9cf104ece25bf0
+          - baseline: preview-067
+            artifact: preview-setup
+            candidate: Hub-Preview-Setup-0.6.8-x64.exe
+            hash: e44503f2a28d6ab9c5ba64b2f801f10b49e2036b26c9935960f0948c969d7e83
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          run-id: 49820227785
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify the exact candidate and upgrade existing public Hub
+        shell: pwsh
+        env:
+          BASELINE: ${{ matrix.baseline }}
+          CANDIDATE_NAME: ${{ matrix.candidate }}
+          EXPECTED_SETUP_SHA: ${{ matrix.hash }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $candidate=(Get-Item (Join-Path 'candidate' $env:CANDIDATE_NAME)).FullName
+          if ((Get-FileHash $candidate).Hash -ine $env:EXPECTED_SETUP_SHA) {throw 'Wrong PR installer'}
+          ./scripts/qa-hub-067-to-068.ps1 -Baseline $env:BASELINE -CandidateDir candidate -HubSha256 '76504a7de33a24e8c5b9b821fb87b72256da2b7d7ddbf9a5abe5d3110cd6b511'
