@@ -1,0 +1,9 @@
+# Stable V3-over-Inno, compatibility experiment only
+
+Standalone, no release publishes, no modification to the candidate source's public app binary. Uses the exact asset from stable v0.6.7 as an immutable pinned Inno backend. Old Hub arguments such as /CLOSEAPPLICATIONS and /RESTARTAPPLICATIONS are discarded; the wrapper builds its own conservative allowlist. It requires the already installed current-user 0.6.6 or 0.6.7 stable Hub, the existing target directory and marker, unins000.exe and its 64-bit Inno uninstall log with the correct AppId. It does not adopt an unregistered/other package, request elevation, terminate applications, or launch a registry command. The new SDK uninstall backend is explicitly not used. No new ARP identity, default-folder migration, or shortcut target change.
+
+The two replay branches use original pinned 0.6.6 and 0.6.7 stable packages in a custom Unicode folder and exercise the staged V3 wrapper. Original public 0.6.6 to 0.6.7 updater proof (run 49782041665) is separate; V3 bytes are never published or masqueraded as those fetched by the official update endpoint.
+
+Busy, wrong AppId, or bad package digest must fail before modifying the installation. Failure of Inno mid-transaction is surfaced as unconfirmed and repair required; the wrapper cannot guarantee rollback of all Inno/third-party hooks with the current backend. It never writes guesses into the registry, deletes unknown paths, or rolls back user profile data. It requires additional testing of partially committed failures, precise filesystem identity/registry view coverage, and a restoration plan before promotion. Compile/test paths only; unsupported .64/.65/modern Windows families are not covered by this compatibility gate.
+
+Reference: https://jrsoftware.org/inno-setup/documentation/topic_setup_appid.htm and https://jrsoftware.org/inno-setup/documentation/topic_setupcmdline.htm.
