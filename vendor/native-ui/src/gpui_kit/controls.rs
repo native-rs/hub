@@ -4,7 +4,7 @@ use super::{Handler, NativeTheme, dip, fill, focus_stop, gpui_rgb, handler, pain
 use crate::{ButtonKind, Control, ICON_FONT, Icon, Interaction, Rgb};
 use gpui::{
     AnyView, App, ClickEvent, Context, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Render, RenderOnce, SharedString, Stateful,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Render, RenderOnce, SharedString, Stateful,
     Window, canvas, div, prelude::*, px, svg,
 };
 
@@ -145,7 +145,7 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     kind: ButtonKind,
-    hub_row: bool,
+    hub_row_width: Option<Pixels>,
     icon: Option<Icon>,
     state: Interaction,
     focus: Option<(FocusHandle, bool)>,
@@ -159,7 +159,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             kind: ButtonKind::Quiet,
-            hub_row: false,
+            hub_row_width: None,
             icon: None,
             state: Interaction::default(),
             focus: None,
@@ -201,8 +201,13 @@ impl Button {
         self
     }
 
-    pub fn hub_row(mut self) -> Self {
-        self.hub_row = true;
+    pub fn hub_row(self) -> Self {
+        self.hub_row_width(px(94.))
+    }
+
+    /// The compact Hub row treatment, reserving room for a longer label.
+    pub fn hub_row_width(mut self, width: Pixels) -> Self {
+        self.hub_row_width = Some(width);
         self
     }
 
@@ -229,6 +234,7 @@ impl RenderOnce for Button {
         let theme = NativeTheme::get(cx).tokens;
         let control = Control::Button(self.kind);
         let paint = theme.paint(control, self.state);
+        let compact_row = self.hub_row_width.is_some();
         let padding = if self.kind == ButtonKind::Toolbar {
             theme.metrics.gap_sm
         } else {
@@ -243,16 +249,16 @@ impl RenderOnce for Button {
             window,
             cx,
         )
-        .h(if self.hub_row {
+        .h(if compact_row {
             px(29.)
         } else {
             dip(theme.metrics.button_height)
         })
         .max_w_full()
-        .px(if self.hub_row { px(8.) } else { dip(padding) })
-        .when(self.hub_row, |d| d.w(px(94.)).justify_center())
+        .px(if compact_row { px(8.) } else { dip(padding) })
+        .when_some(self.hub_row_width, |d, width| d.w(width).justify_center())
         .when(
-            self.hub_row && self.kind == ButtonKind::Quiet && !self.state.disabled,
+            compact_row && self.kind == ButtonKind::Quiet && !self.state.disabled,
             |d| d.bg(gpui_rgb(theme.colors.paper)),
         )
         .gap(dip(theme.metrics.gap_sm))

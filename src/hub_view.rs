@@ -59,6 +59,10 @@ const PAGES: [(&str, &str, Icon); 4] = [
     ("updates", "Обновления", Icon::ArrowSync),
 ];
 
+// Only the already released session-only window panel has this wording.
+const SHELL_TEST_PANEL_VERSION: &str = "0.1.0";
+const SHELL_TEST_PANEL_ACTION_WIDTH: f32 = 200.;
+
 /// The Hub window. Workers publish state over channels; render() does no IO.
 pub(crate) struct Desktop {
     data: Value,
@@ -547,7 +551,9 @@ impl Desktop {
             } else if id == ID {
                 "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте."
             } else if id == "native.shell" && installed {
-                "Hub отключит панель перед обновлением Shell. После установки включи её вручную."
+                "Hub закроет панель перед обновлением Shell. После обновления её можно снова открыть вручную."
+            } else if id == "native.shell" && offer["version"] == SHELL_TEST_PANEL_VERSION {
+                "Тестовая панель на текущий сеанс. Проводник и панель задач Windows останутся на месте. После установки нажми «Показать тестовую панель». Автозапуска нет."
             } else if id == "native.shell" {
                 "Дополнительная панель рядом с Проводником Windows. Установка не заменит оболочку Windows и не включит автозапуск. После установки нажми «Включить»."
             } else if installed {
@@ -677,10 +683,13 @@ impl Desktop {
             return None;
         }
         let running = self.data["shell_running"].as_bool()?;
-        Some((
-            if running { "Отключить" } else { "Включить" },
-            json!({"cmd":"shell_session","enabled":!running}),
-        ))
+        let label = match (self.data["versions"]["native.shell"] == SHELL_TEST_PANEL_VERSION, running) {
+            (true, false) => "Показать тестовую панель",
+            (true, true) => "Убрать тестовую панель",
+            (false, false) => "Включить",
+            (false, true) => "Отключить",
+        };
+        Some((label, json!({"cmd":"shell_session","enabled":!running})))
     }
 
     fn actions(&self, p: &Value) -> Vec<Action> {
@@ -992,6 +1001,8 @@ impl Desktop {
             } else {
                 "Не проверено · нажми F5".to_owned()
             }
+        } else if installed && id == "native.shell" && version == SHELL_TEST_PANEL_VERSION {
+            "Панель окон".to_owned()
         } else if id == "native.flow" && enabled && self.data["flow"].is_string() {
             text(&self.data["flow"])
         } else {
@@ -1016,16 +1027,16 @@ impl Desktop {
         let ring = focus.is_focused(w) && w.last_input_was_keyboard();
         let details = json!({"ui":"detail","id":id});
         let menu = json!({"ui":"menu","id":id});
+        let wide_shell_action = id == "native.shell"
+            && version == SHELL_TEST_PANEL_VERSION
+            && control.as_ref().is_some_and(|(_, cmd, _, _)| cmd["cmd"] == "shell_session");
+        let primary_width = if wide_shell_action { SHELL_TEST_PANEL_ACTION_WIDTH } else { 94. };
         let primary = control.map(|(label, cmd, primary, disabled)| {
-            div().w(px(100.)).flex().justify_end().child(
-                Self::button(format!("row-control-{id}"), label, cmd, cx)
-                    .kind(if primary {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Quiet
-                    })
-                    .hub_row()
-                    .disabled(disabled),
+            let button = Self::button(format!("row-control-{id}"), label, cmd, cx)
+                .kind(if primary { ButtonKind::Primary } else { ButtonKind::Quiet })
+                .disabled(disabled);
+            div().w(px(primary_width + 6.)).flex().justify_end().child(
+                if wide_shell_action { button.hub_row_width(px(primary_width)) } else { button.hub_row() },
             )
         });
         div()
@@ -1114,7 +1125,7 @@ impl Desktop {
             )
             .child(
                 div()
-                    .w(px(if narrow { 112. } else { 168. }))
+                    .w(px(if wide_shell_action { 70. } else if narrow { 112. } else { 168. }))
                     .flex_none()
                     .text_size(px(12.))
                     .text_color(gpui_rgb(c.muted))
@@ -1122,7 +1133,7 @@ impl Desktop {
             )
             .child(
                 div()
-                    .w(px(142.))
+                    .w(px(primary_width + 48.))
                     .flex_none()
                     .flex()
                     .gap(px(7.))
