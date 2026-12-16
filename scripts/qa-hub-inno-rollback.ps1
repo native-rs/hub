@@ -60,9 +60,10 @@ function Snapshot {
 }
 $before=Snapshot
 if ($before.Hub -eq $stableHash) { throw 'Wrong published binary installed' }
-# Windows denies rewriting/replacing this exact fixture-owned LNK. The earlier
-# [Files] phase can still update Hub.exe. The fixture never edits the LNK.
-$lock=[IO.File]::Open($link,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+# Permit reading the compatible existing log, but not appending it.
+# Inno 6.7.1 CanAppend reads it first; final Save is after [Files].
+$logTarget=Join-Path $dir 'unins000.dat'
+$lock=[IO.File]::Open($logTarget,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 try {
     $exit=Run $new ($flags+(' /LOG="__LOG__"'.Replace('__LOG__',$logs)))
 } finally { $lock.Dispose() }
