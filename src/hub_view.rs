@@ -2,7 +2,7 @@
 use crate::{ID, catalog::products};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, IntoElement, KeyDownEvent, Render,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    SharedString, Subscription, TimedTransformation, Transformation, Window, div, prelude::*, px, svg,
 };
 use native_ui::gpui_kit::{
     Badge, Banner, Button, Dialog, Empty, Frame, IconButton, InputEvent, InputState, Loading, Menu,
@@ -48,6 +48,46 @@ fn core(change: Value) -> Value {
 }
 
 type SendAction = Box<dyn Fn(Value)>;
+// An animated sprite only while the matching check is visible. GPUI presents
+// this transform without re-running app/list layout or starting a timer task.
+fn update_spinner(size: f32, ink: Rgb, cx: &App) -> gpui::Svg {
+    let ring = svg()
+        .data(include_bytes!("../assets/hub-ui/update-spinner.svg"))
+        .size(px(size))
+        .flex_none()
+        .text_color(gpui_rgb(ink));
+    if updates_animate(cx) {
+        ring.with_timed_transformation(
+            TimedTransformation::rotation(
+                std::time::Duration::from_millis(1150),
+                Transformation::default(),
+            ).with_max_fps(30.),
+        )
+    } else {
+        ring
+    }
+}
+
+fn updates_animate(cx: &App) -> bool {
+    if cx.reduce_motion() { return false; }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut enabled = 0i32;
+        // Respect the current Windows Accessibility → Animation effects setting.
+        // Fall back to the static icon if the preference is not readable.
+        let ok = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0,
+                (&raw mut enabled).cast(), 0)
+        };
+        return ok != 0 && enabled != 0;
+    }
+    #[cfg(not(windows))]
+    true
+}
+
 type Updates = async_channel::Receiver<Value>;
 pub(crate) type Start = Box<dyn FnOnce(usize) -> (SendAction, Updates)>;
 
@@ -574,7 +614,7 @@ impl Desktop {
             about.push_str(&format!("\n\n{reason}"));
         }
         let main =
-            if offer.is_object() && online["ready"].is_null() && online["downloading"].is_null() {
+            if offer.is_object() && !self.update_busy() {
                 Some((
                     "Загрузить",
                     json!({"ui":"download","id":id,"version":offer["version"]}),
@@ -985,10 +1025,10 @@ impl Desktop {
         } else if installed && !offer.is_object() && self.page == "updates" {
             if let Some(reason) = o["issues"][id].as_str() {
                 reason.to_owned()
-            } else if o["checking"] == true {
-                "Проверяем обновления…".to_owned()
             } else if o["current"].as_array().is_some_and(|ids| ids.contains(&p["id"])) {
                 "Новых версий нет".to_owned()
+            } else if o["checking"] == true {
+                "Ожидает проверки".to_owned()
             } else {
                 "Не проверено · нажми F5".to_owned()
             }
@@ -1182,6 +1222,9 @@ impl Desktop {
         let updates = update_count(&self.data);
         let busy = self.update_busy();
         let narrow = f32::from(w.viewport_size().width) < 870.;
+        let checking_updates = self.page == "updates" && o["checking"] == true;
+        let first_check = checking_updates && !o["checked"].is_number();
+        let repeat_check = checking_updates && !first_check;
         let (title, sub) = match self.page.as_str() {
             "installed" => ("Установленные", "Программы native. на этом ПК".to_owned()),
             "available" => (
@@ -1190,8 +1233,8 @@ impl Desktop {
             ),
             "updates" => (
                 "Обновления",
-                if o["checking"] == true {
-                    "Ищем совместимые версии…".into()
+                if repeat_check {
+                    "Проверяем обновления…".into()
                 } else if updates > 0 {
                     format!("Доступно обновлений: {updates}")
                 } else if o["error"].is_string()
@@ -1201,7 +1244,7 @@ impl Desktop {
                 } else if o["checked"].is_number() {
                     "Доступных обновлений: 0".into()
                 } else {
-                    "Проверьте выпуски GitHub".into()
+                    "Проверка выпусков GitHub".into()
                 },
             ),
             _ => (
@@ -1230,10 +1273,14 @@ impl Desktop {
                     .child(
                         div()
                             .mt(px(4.))
+                            .h(px(16.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
                             .text_size(px(12.))
                             .text_color(gpui_rgb(c.muted))
-                            .truncate()
-                            .child(sub),
+                            .when(repeat_check, |row| row.child(update_spinner(12., c.muted, cx)))
+                            .child(div().min_w_0().truncate().child(sub)),
                     ),
             )
             .when(
@@ -1247,6 +1294,30 @@ impl Desktop {
                     )
                 },
             );
+        let panel = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .px(px(22.))
+            .pt(px(18.))
+            .pb(px(10.))
+            .child(heading);
+        if first_check {
+            return panel.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(update_spinner(24., c.ink, cx))
+                    .child(div().text_size(px(13.)).text_color(gpui_rgb(c.muted))
+                        .child("Проверяем обновления…"))
+            ).into_any_element();
+        }
         let mut list = div()
             .id("hub-apps")
             .min_w_0()
@@ -1467,16 +1538,7 @@ impl Desktop {
             };
             list = list.child(empty);
         }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .px(px(22.))
-            .pt(px(18.))
-            .pb(px(10.))
-            .child(heading)
-            .child(list)
+        panel.child(list)
             .children(self.menu_overlay(cx))
             .into_any_element()
     }
