@@ -123,6 +123,20 @@ pub struct Offer {
     #[serde(skip)]
     pub name: String,
 }
+
+#[cfg(all(test, windows))]
+pub(crate) fn test_pack_offer(target: Target) -> Offer {
+    Offer {
+        target,
+        version: "0.3.3".into(),
+        asset: 1,
+        size: 10,
+        sha256: "0".repeat(64),
+        name: "Pack-Preview-Setup-0.3.3-x64.exe".into(),
+        migration: false,
+        fresh: false,
+    }
+}
 fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
     let installed = number(&t.version).ok_or("Неизвестная версия")?;
     let mut raw = vec![];

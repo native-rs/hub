@@ -444,10 +444,7 @@ mod tests {
         online.checked = Some(10);
         let id = String::from("native.pack");
         let target = Target { id: id.clone(), version: "0.3.2".into(), channel: Channel::Preview };
-        online.offers.insert(id.clone(), Offer {
-            target, version: "0.3.3".into(), asset: 1, size: 10, sha256: "0".repeat(64),
-            name: "Pack-Preview-Setup-0.3.3-x64.exe".into(), migration: false, fresh: false,
-        });
+        online.offers.insert(id.clone(), crate::releases::test_pack_offer(target));
         online.issues.insert("native.shell".into(), "Предыдущая проверка");
         assert!(online.begin_check());
         assert!(!online.begin_check());
