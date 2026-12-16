@@ -1,0 +1,23 @@
+name: Check exact Hub Inno failure recovery (fixture only)
+on:
+  push:
+    branches: [qa/hub-inno-rollback-067]
+permissions:
+  contents: read
+jobs:
+  failure-replay:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: ./scripts/qa-hub-inno-rollback.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: exact-inno-rollback-proof
+          path: hub-rollback-evidence/
+          if-no-files-found: warn
+          retention-days: 7
