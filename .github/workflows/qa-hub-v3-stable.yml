@@ -4,65 +4,9 @@ on:
     branches: [qa/hub-stable-v3-067]
 permissions:
   contents: read
+  actions: read
 jobs:
-  package:
-    runs-on: windows-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: native-rs/sdk
-          ref: 52ce4ffde90170a72133e15d8b8c9ea291d740c9
-          path: sdk-v3
-          persist-credentials: false
-      - name: Prepare the pinned V3 installer and exact Hub 0.6.7 payload
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:CARGO_PROFILE_DEV_DEBUG='0'
-          rustup toolchain install 1.100.1 --profile minimal
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/qa-hub-v3-stable/overlay.py sdk-v3
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $original = "$env:RUNNER_TEMP/Hub-Setup-0.6.7-x64.exe"
-          Invoke-WebRequest 'https://github.com/native-rs/hub/releases/download/v0.6.7/Hub-Setup-0.6.7-x64.exe' -OutFile $original -MaximumRetryCount 2 -TimeoutSec 120
-          if ((Get-FileHash $original).Hash -ne 'd10f45b73d07132644027bb30460f8efb5560109cc182c38ece39c5905c730cd') { throw 'Unexpected public Stable digest' }
-          $stage = "$env:RUNNER_TEMP/hub-stage"
-          New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item $original "$stage/HubInnoBackend.exe"
-          $stub = "$pwd/sdk-v3/target/debug/native-setup.exe"
-          New-Item 'candidate' -ItemType Directory -Force | Out-Null
-          $out = "$pwd/candidate/Hub-Setup-0.6.7-x64.exe"
-          $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
-          $manifest.version = '0.6.7'
-          $manifest.dir = 'native\Hub'
-          $manifest.arp = 'native.Hub_is1'
-          $manifest.display = 'Hub'
-          $manifest.exe = 'HubInnoBackend.exe'
-          $manifest.register = @()
-          $manifest.unregister = @()
-          $manifest.obsolete = @()
-          $manifestFile = "$env:RUNNER_TEMP/hub-067-preview-manifest.json"
-          [IO.File]::WriteAllText($manifestFile, ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-          Push-Location sdk-v3
-          cargo +1.100.1 build --locked -p native-setup --bin native-setup
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Pop-Location
-          $p = Start-Process $stub -ArgumentList @('pack','--manifest',$manifestFile,'--payload',$stage,'--out',$out) -Wait -PassThru
-          if ($p.ExitCode -or !(Get-Item $out).Length) { throw 'Could not pack candidate' }
-          Get-FileHash $out
-      - uses: actions/upload-artifact@v5
-        with:
-          name: hub-stable-v3-067-qa-only
-          path: candidate/Hub-Setup-0.6.7-x64.exe
-          if-no-files-found: error
-          retention-days: 7
-
   replay:
-    needs: package
     runs-on: windows-latest
     timeout-minutes: 8
     strategy:
@@ -77,6 +21,8 @@ jobs:
         with:
           name: hub-stable-v3-067-qa-only
           path: candidate
+          run-id: 49798379019
+          github-token: ${{ github.token }}
       - name: Validate custom path, startup, busy refusal, interactive upgrade and branding
         shell: pwsh
         run: ./scripts/qa-hub-v3-stable/replay.ps1 -Baseline '${{ matrix.baseline }}' -Candidate candidate/Hub-Setup-0.6.7-x64.exe

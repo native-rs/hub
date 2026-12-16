@@ -22,7 +22,7 @@ public static class SetupIcons {
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr module, IntPtr resource, uint type, int x, int y, uint flags);
     [DllImport("user32",EntryPoint="LoadImageW",CharSet=CharSet.Unicode)] static extern IntPtr LoadIconFile(IntPtr module, string path, uint type, int x, int y, uint flags);
     [DllImport("user32",EntryPoint="GetClassLongPtrW")] static extern IntPtr GetClassLongPtr(IntPtr window,int index);
-    [DllImport("user32")] static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr value);
+    [DllImport("user32", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr value);
     [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr window,int id);
