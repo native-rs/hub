@@ -256,6 +256,17 @@ mod tests {
         assert!(Startup::new(&app).is_none());
     }
     #[test]
+    fn shell_has_no_startup_route() {
+        let app = Installation {
+            id: "native.shell".into(),
+            executable: r"C:\Programs\native\Shell\Shell.exe".into(),
+            enabled: true,
+            name: "Shell".into(),
+            actions: vec![],
+        };
+        assert!(Startup::new(&app).is_none());
+    }
+    #[test]
     fn ui_cannot_supply_a_command() {
         assert!(
             serde_json::from_str::<Change>(

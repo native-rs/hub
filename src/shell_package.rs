@@ -11,6 +11,13 @@ pub(super) fn matches(file: &std::fs::File, version: &str, installed: bool) -> b
             && m["arp"] == "native.Shell_is1"
             && m["dir"] == r"native\Shell"
             && m["version"] == version
+            && m["patient"] == true
+            && m["register"] == serde_json::json!(["--native-register"])
+            && m["unregister"] == serde_json::json!(["--native-unregister"])
+            && ["commands", "registry", "keys", "links"].iter().all(|key| {
+                m.get(*key)
+                    .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+            })
             && crate::packages::number(version).is_some()
             && (!installed
                 || m["files"]
@@ -61,6 +68,7 @@ mod tests {
                 let mut f = tempfile::tempfile().unwrap();
                 let m = serde_json::to_vec(&serde_json::json!({
                     "id":id,"name":"Shell","version":"0.1.0","exe":"Shell.exe","files":["Shell.exe"],
+                    "patient":true, "register":["--native-register"], "unregister":["--native-unregister"],
                     "arp":"native.Shell_is1","dir":r"native\Shell"
                 })).unwrap();
                 let payload = if installed {

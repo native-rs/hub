@@ -238,8 +238,18 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
+    fn shell_never_uses_generic_open_or_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = Catalog::new(tmp.path().to_owned()).unwrap();
+        let id = String::from("native.shell");
+        for cmd in [Command::Open { id:id.clone() }, Command::Link { id, enabled: true }] {
+            assert_eq!(perform(&c, cmd).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+    #[test]
     fn reject_unknown_input() {
         for s in [
+            r#"{"cmd":"shell_session","enabled":true,"args":["x"]}"#,
             r#"{"cmd":"connect"}"#,
             r#"{"cmd":"disconnect"}"#,
             r#"{"cmd":"exec","path":"test"}"#,
