@@ -1,0 +1,67 @@
+name: Hub 0.6.7 final Windows verification with Pack and Shell
+on:
+  push:
+    branches: [qa/hub-067-final-gui]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  session:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-067-final-gui'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: preview-setup
+          run-id: 49774229571
+          github-token: ${{ github.token }}
+          path: hub-setup
+      - uses: actions/download-artifact@v5
+        with:
+          name: shell-session-setup-x64
+          repository: native-rs/shell
+          run-id: 49773073191
+          github-token: ${{ github.token }}
+          path: shell-setup
+      - name: Launch Hub from Start, switch Shell on and off, remove it
+        run: ./scripts/qa-hub-shell-session.ps1 -ExpectedShellHash 2a0283861c95badc1ba7d92d8f134afc6272521c3b3c73f2fd8f10ff31d81ebc
+        shell: pwsh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-shell-smoke
+          path: hub-gui-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  gui:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-067-final-gui'
+
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [none, sdk032, sdk033, inno010]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: preview-setup
+          path: hub-setup
+          run-id: 49774229571
+          github-token: ${{ github.token }}
+      - run: ./scripts/qa-pack-verified.ps1 -Case ${{ matrix.case }}
+        shell: pwsh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-067-${{ matrix.case }}
+          path: hub-gui-evidence/
+          retention-days: 7
+          if-no-files-found: warn
