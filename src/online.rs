@@ -190,16 +190,22 @@ impl Online {
     pub fn due(&self) -> bool {
         !self.pending() && Instant::now() >= self.next
     }
-    pub fn check(&mut self, c: &Catalog) -> &'static str {
+    fn begin_check(&mut self) -> bool {
         if self.pending() {
+            return false;
+        }
+        // Keep the last snapshot on screen. Checking is still a busy state:
+        // no queued updates, downloads or installs can consume these offers.
+        self.checking = true;
+        self.failed = None;
+        self.failures.clear();
+        self.next = Instant::now() + Duration::from_secs(6 * 3600);
+        true
+    }
+    pub fn check(&mut self, c: &Catalog) -> &'static str {
+        if !self.begin_check() {
             return "Сначала заверши текущее действие";
         }
-        self.offers.clear();
-        self.issues.clear();
-        self.current.clear();
-        self.failures.clear();
-        self.checked = None;
-        self.next = Instant::now() + Duration::from_secs(6 * 3600);
         let mut targets = vec![];
         let mut issues = Issues::new();
         if let Some(hub) = versions::target(c, "native.hub") {
@@ -218,8 +224,6 @@ impl Online {
             }
         }
         let tx = self.tx.clone();
-        self.checking = true;
-        self.failed = None;
         std::thread::spawn(move || {
             let client = Client::new();
             let mut offers = Offers::new();
@@ -421,4 +425,44 @@ fn in_use(executable: &std::path::Path) -> bool {
 }
 fn batchable(id: &str, o: &Offer) -> bool {
     !matches!(id, "native.hub" | "native.shell") && !o.fresh && !o.migration
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::releases::{Channel, Target};
+
+    #[test]
+    fn refresh_retains_previous_snapshot_but_blocks_actions_until_result() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalog = Catalog::new(temp.path().to_owned()).unwrap();
+        let mut online = Online::new(temp.path().join("updates"));
+        assert!(online.begin_check());
+        assert_eq!(online.state()["checked"], Value::Null);
+        online.checking = false;
+        online.checked = Some(10);
+        let id = String::from("native.pack");
+        let target = Target { id: id.clone(), version: "0.3.2".into(), channel: Channel::Preview };
+        online.offers.insert(id.clone(), crate::releases::test_pack_offer(target));
+        online.issues.insert("native.shell".into(), "Предыдущая проверка");
+        assert!(online.begin_check());
+        assert!(!online.begin_check());
+        assert_eq!(online.state()["checked"], 10);
+        assert!(online.state()["offers"][&id].is_object());
+        assert!(online.state()["issues"]["native.shell"].is_string());
+        assert_eq!(online.start_all(), "Сначала заверши текущее действие");
+        assert_eq!(online.download(&catalog, &id, "0.3.3"), "Сначала заверши текущее действие");
+
+        online.tx.send(Event::Checked(
+            Offers::new(),
+            BTreeMap::from([(id.clone(), "Нет соединения с GitHub")]),
+            BTreeMap::new(),
+        )).unwrap();
+        assert!(online.poll(&catalog));
+        assert_eq!(online.state()["checking"], false);
+        assert!(online.state()["offers"][&id].is_null());
+        assert_eq!(online.state()["issues"][&id], "Нет соединения с GitHub");
+        assert!(online.state()["checked"].is_number());
+    }
 }

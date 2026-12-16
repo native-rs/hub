@@ -210,6 +210,32 @@ jobs:
           HUB_SHA256: ${{ needs.desktop.outputs.hub_sha256 }}
         run: ./scripts/test-hub-upgrade.ps1 -Baseline $env:BASELINE -CandidateDir candidate -HubSha256 $env:HUB_SHA256
 
+  desktop-ui:
+    needs: desktop
+    if: github.event_name == 'pull_request' && github.repository == 'native-rs/hub'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: native-hub-setup
+          path: candidate
+      - name: Real Hub F5 and Shell panel buttons
+        shell: pwsh
+        env:
+          HUB_SHA256: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: ./scripts/test-hub-ui.ps1 -CandidateDir candidate -HubSha256 $env:HUB_SHA256
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-release-windows-ui
+          path: spinner-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
   preview:
     needs: [desktop, upgrade]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

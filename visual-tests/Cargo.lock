@@ -2243,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "hub-visual-check"
-version = "0.6.5"
+version = "0.6.8"
 dependencies = [
  "async-channel",
  "gpui",
@@ -4655,7 +4655,7 @@ dependencies = [
 
 [[package]]
 name = "socket2"
-version = "0.6.7"
+version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
