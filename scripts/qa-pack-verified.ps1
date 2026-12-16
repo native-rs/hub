@@ -193,7 +193,14 @@ try {
     Start-Sleep -Milliseconds 700
     if ([HubUi]::GetForegroundWindow() -ne $wizard.MainWindowHandle) { throw 'Wrong foreground setup.' }
     Screenshot '06-wizard'
-    $shell.SendKeys('{ENTER}')
+    $origin=New-Object HubUi+Point
+    if (![HubUi]::ClientToScreen($hwnd,[ref]$origin) -or [HubUi]::GetForegroundWindow() -ne $wizard.MainWindowHandle) {
+        throw 'Expected the inspected V3 setup window'
+    }
+    [void][HubUi]::SetCursorPos($origin.X+716,$origin.Y+482)
+    Start-Sleep -Milliseconds 180
+    [HubUi]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [HubUi]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     $end=[DateTime]::UtcNow.AddSeconds(30)
     $sdk="$uninstall\native.Pack.Preview_is1"
     while ((Get-ItemProperty $sdk -ErrorAction SilentlyContinue).DisplayVersion -ne '0.3.3' -and [DateTime]::UtcNow -lt $end) {Start-Sleep -Milliseconds 300}
