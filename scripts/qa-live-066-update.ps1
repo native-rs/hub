@@ -264,13 +264,14 @@ public static class V3Click {
     if (!$wizard) {throw 'No expected Preview self-update wizard.'}
     [void]$shell.AppActivate($wizard.Id)
     Start-Sleep -Milliseconds 600
-    $r=New-Object HubUi+Rect; $origin=New-Object HubUi+Point
-    if ([HubUi]::GetForegroundWindow() -ne $wizard.MainWindowHandle -or
-        ![HubUi]::GetClientRect($wizard.MainWindowHandle,[ref]$r) -or
-        ![HubUi]::ClientToScreen($wizard.MainWindowHandle,[ref]$origin) -or $r.Right -ne 568 -or $r.Bottom -ne 284) {throw 'Unexpected preview wizard geometry.'}
-    [void][HubUi]::SetCursorPos($origin.X+$r.Right-80,$origin.Y+$r.Bottom-32)
-    [HubUi]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-    [HubUi]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    if ([HubUi]::GetForegroundWindow() -ne $wizard.MainWindowHandle -or $wizard.MainWindowTitle -ne 'native. / Установка Hub Preview') {
+        throw 'Expected the Hub Preview GPUI installer in focus.'
+    }
+    $hwnd=$wizard.MainWindowHandle
+    Screenshot '04-preview-wizard'
+    # This pinned Hub installer uses the GPUI wizard. Its own Enter action
+    # confirms Stage::Ready; the unrelated Shell V3 native form is different.
+    $shell.SendKeys('{ENTER}')
     $until=[DateTime]::UtcNow.AddSeconds(30)
     while ((Get-ItemProperty "$uninstall\$arp").DisplayVersion -ne $new -and [DateTime]::UtcNow -lt $until) {Start-Sleep -Milliseconds 500}
     Start-Sleep -Seconds 2
@@ -294,6 +295,6 @@ Assert-UserState
 $hwnd=$apps[0].MainWindowHandle
 $app=$apps[0]
 Focus-Hub
-Screenshot '04-reopened-067'
+Screenshot '05-reopened-067'
 if (!$apps[0].CloseMainWindow() -or !$apps[0].WaitForExit(15000)) { throw 'Upgraded window did not close' }
 Write-Host "PASS public in-app self-update: $Baseline $old -> $new; EXE SHA-256, registry, SDK markers, shortcut launch, settings, autostart and user file verified."
