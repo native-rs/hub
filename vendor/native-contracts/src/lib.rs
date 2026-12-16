@@ -3,6 +3,7 @@
 pub mod core;
 pub mod flow;
 pub mod manifest;
+pub mod lifecycle;
 pub mod runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

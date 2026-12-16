@@ -248,6 +248,7 @@ impl Online {
         ""
     }
     pub fn download(&mut self, c: &Catalog, id: &str, version: &str) -> &'static str {
+        if crate::pilot_review(id) { return "Только проверка установки"; }
         if self.queued() {
             return "Сначала заверши текущее действие";
         }
@@ -347,6 +348,7 @@ impl Online {
         }
     }
     pub fn launch(&mut self, c: &Catalog, id: &str, version: &str, quiet: bool) -> Result<Child> {
+        if crate::pilot_review(id) { return Err("Только проверка установки"); }
         let ready = self.ready.take().ok_or("Сначала загрузи обновление")?;
         let o = &ready.offer;
         if id != o.target.id
@@ -420,5 +422,5 @@ fn in_use(executable: &std::path::Path) -> bool {
     executable.is_file() && std::fs::OpenOptions::new().write(true).open(executable).is_err()
 }
 fn batchable(id: &str, o: &Offer) -> bool {
-    !matches!(id, "native.hub" | "native.shell") && !o.fresh && !o.migration
+    !crate::pilot_review(id) && !matches!(id, "native.hub" | "native.shell") && !o.fresh && !o.migration
 }

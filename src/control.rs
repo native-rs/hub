@@ -38,6 +38,7 @@ impl Startup {
     fn new(app: &Installation) -> Option<Self> {
         let id = native_contracts::AppId::parse(&app.id).ok()?;
         let id = id.as_str();
+        if crate::pilot_review(id) { return None; }
         let name = match id {
             "native.shell" => return None, // Session-only. Never create a Run entry.
             "native.clip" => "Buffer",
@@ -148,7 +149,7 @@ impl Control {
         let changed = self.settings != settings || self.broken != broken;
         self.broken = broken;
         self.settings = settings;
-        let active = |id: &str| id != "native.shell" && c.enabled(ID) && c.find(id).is_some_and(|a| a.enabled);
+        let active = |id: &str| !crate::pilot_review(id) && id != "native.shell" && c.enabled(ID) && c.find(id).is_some_and(|a| a.enabled);
         self.held.retain(|id, h| {
             self.settings
                 .shortcuts
@@ -204,7 +205,7 @@ impl Control {
             Change::Appearance { theme } => next.shared.theme = theme,
             Change::Notifications { enabled } => next.shared.notifications = enabled,
             Change::Shortcut { id, key } => {
-                if id == "native.shell" {
+                if crate::pilot_review(&id) || id == "native.shell" {
                     return Err("Shell включается только вручную");
                 }
                 if key.is_some() && (!c.enabled(ID) || !c.find(&id).is_some_and(|app| app.enabled))

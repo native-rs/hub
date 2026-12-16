@@ -111,6 +111,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         );
                     }
                 }
+                #[allow(unused_mut)]
+                let mut lifecycle = std::collections::BTreeMap::<String,Value>::new();
                 let mut shell_running = None;
                 let mut last_poll = std::time::Instant::now();
                 let mut last_scan = std::time::Instant::now();
@@ -235,6 +237,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Ok(Command::ShellSession { .. }) if active.is_some() => {
                             status = "Сначала заверши текущее действие";
+                            true
+                        }
+                        #[cfg(feature = "owned-lifecycle-review")]
+                        Ok(Command::InspectLifecycle { id }) if crate::pilot_review(&id) => {
+                            if active.is_some() {
+                                status = "Сначала заверши текущее действие";
+                            } else {
+                                let observation = crate::lifecycle_review::report(&id);
+                                lifecycle.insert(id, observation);
+                            }
+                            true
+                        }
+                        Ok(Command::Remove { ref id }) if crate::pilot_review(id) => {
+                            status = "Удаление через Hub недоступно в режиме проверки";
                             true
                         }
                         Ok(Command::Remove { ref id }) if id == "native.shell" && active.is_none()
@@ -408,7 +424,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     previous = current;
                     crate::tray::apps(
                         apps.iter()
-                            .filter(|app| app.id != ID && app.id != "native.shell" && app.enabled)
+                            .filter(|app| app.id != ID && app.id != "native.shell" && app.enabled && !crate::pilot_review(&app.id))
                             .map(|app| (app.id.clone(), app.name.clone()))
                             .collect(),
                     );
@@ -420,7 +436,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let path_switch = crate::versions::path_switch(&catalog).map(|p| {
                         serde_json::json!({"old_version": p.old_version, "version": p.version})
                     });
-                    let payload = serde_json::json!({"shell_running":shell_running,"path_switch":path_switch,"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
+                    let payload = serde_json::json!({"lifecycle":lifecycle,"shell_running":shell_running,"path_switch":path_switch,"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;
                     }

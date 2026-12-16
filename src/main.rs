@@ -12,6 +12,8 @@ mod catalog;
 mod control;
 #[cfg(windows)]
 mod hub_view;
+#[cfg(all(windows, feature = "owned-lifecycle-review"))]
+mod lifecycle_review;
 #[cfg(windows)]
 mod online;
 #[cfg(any(windows, test))]
@@ -22,6 +24,10 @@ mod releases;
 mod shell_package;
 #[cfg(windows)]
 mod tray;
+
+fn pilot_review(id: &str) -> bool {
+    cfg!(feature = "owned-lifecycle-review") && matches!(id, "native.shell" | "native.pack")
+}
 
 const ID: &str = "native.hub";
 #[derive(Deserialize)]
@@ -76,6 +82,8 @@ enum Command {
     },
     #[cfg(windows)]
     ShellSession { enabled: bool },
+    #[cfg(all(windows, feature = "owned-lifecycle-review"))]
+    InspectLifecycle { id: String },
     InstalledApps,
     Open {
         id: String,
@@ -98,6 +106,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     let req = match cmd {
         #[cfg(windows)]
         Command::ShellSession { enabled } => {
+            if pilot_review("native.shell") { return Err(io::ErrorKind::PermissionDenied.into()); }
             return Ok(if enabled {
                 versions::enable_shell(c)
             } else {
@@ -145,6 +154,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         }
         Command::Refresh => return Ok(""),
         Command::Link { id, enabled } => {
+            if pilot_review(&id) { return Err(io::ErrorKind::PermissionDenied.into()); }
             if id == ID || c.find(&id).is_none() {
                 return Err(io::ErrorKind::NotFound.into());
             }
@@ -154,6 +164,12 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
             } else {
                 "Связь отключена. Файлы и настройки сохранены."
             });
+        }
+        #[cfg(all(windows, feature = "owned-lifecycle-review"))]
+        Command::InspectLifecycle { .. } => return Err(io::ErrorKind::InvalidInput.into()),
+        Command::Folder { ref id } | Command::Open { ref id }
+            if pilot_review(id) => {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         Command::Folder { id } => {
             let app = c.find(&id).ok_or(io::ErrorKind::NotFound)?;

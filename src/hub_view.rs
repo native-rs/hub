@@ -21,6 +21,10 @@ pub(crate) fn update_count(data: &Value) -> usize {
         + usize::from(data["path_switch"].is_object() && !offers["native.path"].is_object())
 }
 
+fn pilot_review(id: &str) -> bool {
+    cfg!(feature = "owned-lifecycle-review") && matches!(id, "native.shell" | "native.pack")
+}
+
 fn product_icon(id: &str) -> Icon {
     match id {
         "native.hub" => Icon::Home,
@@ -402,7 +406,7 @@ impl Desktop {
                         .as_array()
                         .is_some_and(|ids| ids.contains(&p["id"]));
                 let mut controls: Vec<AnyElement> = Vec::new();
-                if id != ID && id != "native.shell" && !broken && (p["app"]["enabled"] == true || key.is_some()) {
+                if id != ID && !pilot_review(&id) && id != "native.shell" && !broken && (p["app"]["enabled"] == true || key.is_some()) {
                     controls.push(
                         Self::button(
                             format!("key-{id}"),
@@ -444,6 +448,8 @@ impl Desktop {
                             "A–Z, 0–9   ·   Del снять   ·   Esc отменить".to_owned()
                         } else if busy {
                             "Сочетание недоступно".to_owned()
+                        } else if pilot_review(&id) {
+                            "Только проверка установки".to_owned()
                         } else if id == "native.shell" {
                             "Только вручную, на текущий сеанс".to_owned()
                         } else if startup.is_none() {
@@ -509,6 +515,21 @@ impl Desktop {
         let installed = a.is_object() || id == ID;
         let enabled = a["enabled"] == true;
         let name = self.display_name(id);
+        if !asking && pilot_review(id) {
+            let v = &self.data["lifecycle"][id];
+            let message = if v.is_object() {
+                format!("Установка: {}\nВерсия: {}\nРабота приложения: {}\nВключение: {}\nСвязь: {}\nУдаление: {}",
+                    text(&v["identity"]), v["version"].as_str().unwrap_or("не подтверждена"),
+                    text(&v["activity"]), text(&v["enablement"]), text(&v["integration"]), text(&v["removal"]))
+            } else {
+                "Эта проверка не запускает программы. Управление доступно только через Windows.".to_owned()
+            };
+            return Some(Dialog::notice("lifecycle-review", name, "Закрыть")
+                .text(message)
+                .action("Проверить установку", Self::on(json!({"cmd":"inspect_lifecycle","id":id}), cx))
+                .action("Приложения Windows", Self::on(json!({"cmd":"installed_apps"}), cx))
+                .on_cancel(Self::on(json!({"ui":"dismiss"}), cx)));
+        }
         let online = &self.data["online"];
         let offer = &online["offers"][id];
         let version = if asking && confirm["version"].is_string() {
@@ -667,7 +688,7 @@ impl Desktop {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(id, o)| *id != ID && *id != "native.shell" && o["fresh"] != true && o["migration"] != true)
+            .filter(|(id, o)| !pilot_review(id) && *id != ID && *id != "native.shell" && o["fresh"] != true && o["migration"] != true)
             .map(|(id, o)| (id.as_str(), o))
             .collect()
     }
@@ -687,6 +708,11 @@ impl Desktop {
         let id = p["id"].as_str().unwrap_or_default();
         let mut a = vec![("Подробности", Icon::Info, json!({"ui":"detail","id":id}))];
         if id == ID {
+            return a;
+        }
+        if pilot_review(id) {
+            a.push(("Проверить установку", Icon::Info, json!({"cmd":"inspect_lifecycle","id":id})));
+            a.push(("Приложения Windows", Icon::Open, json!({"cmd":"installed_apps"})));
             return a;
         }
         let app = &p["app"];
@@ -833,7 +859,17 @@ impl Desktop {
                 None
             }
         });
-        let (status, control): (AnyElement, Option<(&str, Value, bool, bool)>) = if working {
+        let (status, control): (AnyElement, Option<(&str, Value, bool, bool)>) = if pilot_review(id) {
+            let label = if self.data["lifecycle"][id]["version"].is_string() {
+                "Установка проверена"
+            } else if self.data["lifecycle"][id].is_object() {
+                "Не подтверждена"
+            } else {
+                "Только проверка"
+            };
+            (div().truncate().child(label).into_any_element(),
+             Some(("Проверить", json!({"ui":"detail","id":id}), false, false)))
+        } else if working {
             (
                 div()
                     .child(if self.data["removing"] == true {
