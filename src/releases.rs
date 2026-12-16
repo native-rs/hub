@@ -212,8 +212,10 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
     if !compatible {
         return Err(if t.id == "native.path" {
             "На GitHub нет совместимого установщика Path"
+        } else if t.id == "native.shell" {
+            "Стабильный установщик Shell пока недоступен"
         } else {
-            "Нет выпусков для этого канала"
+            "Совместимый установщик не найден"
         });
     }
     Ok(best)
@@ -445,6 +447,7 @@ mod tests {
         };
         assert_eq!(t.repo(), Ok("shell"));
         assert_eq!(t.channel, Channel::Stable);
+        assert_eq!(pick(&t, vec![]).unwrap_err(), "Стабильный установщик Shell пока недоступен");
         let release = release(&t, "0.1.0", b"setup");
         let o = pick(&t, vec![release.clone()]).unwrap().unwrap();
         assert_eq!(o.name, "ShellSetup-0.1.0-x64.exe");

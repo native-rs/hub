@@ -1199,7 +1199,7 @@ impl Desktop {
                 {
                     "Не все выпуски удалось проверить".into()
                 } else if o["checked"].is_number() {
-                    "Новых версий нет".into()
+                    "Доступных обновлений: 0".into()
                 } else {
                     "Проверьте выпуски GitHub".into()
                 },
@@ -1418,6 +1418,12 @@ impl Desktop {
                 let reasons: Vec<_> = issues
                     .iter()
                     .filter_map(|(id, error)| {
+                        if !self.search.trim().is_empty()
+                            && !found.iter().any(|p| p["id"] == id.as_str())
+                            && !(id == ID && self.matches(&self_product))
+                        {
+                            return None;
+                        }
                         let error = text(error);
                         let global = error.contains("GitHub") || error.contains("соединения");
                         if global && !unique.insert(error.clone()) {
