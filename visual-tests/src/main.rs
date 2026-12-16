@@ -39,6 +39,18 @@ fn fixture(theme: &str) -> Value {
     data
 }
 
+fn shell_fixture(theme: &str, running: Value, version: &str) -> Value {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    json!({
+        "preferences":{"theme":theme},
+        "apps":[{"id":"native.shell","name":"Shell","enabled":true}],
+        "removable":["native.shell"],
+        "versions":{"native.shell":version},
+        "shell_running":running,
+        "online":{"offers":{},"checked":now}
+    })
+}
+
 fn draw(app: &mut HeadlessAppContext, handle: AnyWindowHandle) {
     app.run_until_parked();
     app.update_window(handle, |_, w, cx| {
@@ -96,6 +108,66 @@ fn main() {
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
+    for (theme, width) in [("light", 600.), ("dark", 724.)] {
+        let (_updates, rx) = async_channel::unbounded();
+        let (send, commands) = std::sync::mpsc::channel::<Value>();
+        let win = app.open_window(size(px(width), px(520.)), |w, cx| {
+            init(Profile::DEFAULT, cx);
+            cx.new(|cx| {
+                let mut h = hub_view::Desktop::new(
+                    Box::new(|_| (Box::new(move |cmd| send.send(cmd).unwrap()), rx)), 0, w, cx,
+                );
+                h.receive(shell_fixture(theme, json!(false), "0.1.0"), w, cx);
+                h
+            })
+        }).unwrap();
+        let handle = win.into();
+        app.simulate_window_scale_factor_change(handle, 2.);
+        draw(&mut app, handle);
+        app.capture_screenshot(handle).unwrap()
+            .save(path.join(format!("Hub-Shell-show-{theme}.png"))).unwrap();
+        click(&mut app, handle, width - 170., 230.);
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"shell_session","enabled":true}));
+        win.update(&mut app, |v, w, cx|
+            v.receive(shell_fixture(theme, json!(true), "0.1.0"), w, cx)).unwrap();
+        draw(&mut app, handle);
+        app.capture_screenshot(handle).unwrap()
+            .save(path.join(format!("Hub-Shell-hide-{theme}.png"))).unwrap();
+        click(&mut app, handle, width - 170., 230.);
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"shell_session","enabled":false}));
+        win.update(&mut app, |v, w, cx|
+            v.receive(shell_fixture(theme, Value::Null, "0.1.0"), w, cx)).unwrap();
+        draw(&mut app, handle);
+        click(&mut app, handle, width - 170., 230.);
+        assert!(commands.try_recv().is_err());
+        win.update(&mut app, |v, w, cx| {
+            let mut unverified = shell_fixture(theme, json!(true), "0.1.0");
+            unverified["removable"] = json!([]);
+            v.receive(unverified, w, cx);
+        }).unwrap();
+        draw(&mut app, handle);
+        click(&mut app, handle, width - 170., 230.);
+        assert!(commands.try_recv().is_err());
+        win.update(&mut app, |v, w, cx|
+            v.receive(shell_fixture(theme, json!(true), "0.1.1"), w, cx)).unwrap();
+        draw(&mut app, handle);
+        click(&mut app, handle, width - 110., 230.);
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"shell_session","enabled":false}));
+
+        win.update(&mut app, |v, w, cx| {
+            let mut active = shell_fixture(theme, json!(true), "0.1.0");
+            active["online"]["offers"]["native.shell"] = json!({"version":"0.1.1","fresh":false});
+            v.receive(active, w, cx);
+        }).unwrap();
+        draw(&mut app, handle);
+        press(&mut app, handle, "f5");
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"check_updates"}));
+        press(&mut app, handle, "ctrl-4");
+        click(&mut app, handle, width - 110., 230.);
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"download","id":"native.shell","version":"0.1.1"}));
+        app.update_window(handle, |_, w, _| w.remove_window()).unwrap();
+        app.run_until_parked();
+    }
     for theme in ["light", "dark"] {
         let (_updates, rx) = async_channel::unbounded();
         let (send, commands) = std::sync::mpsc::channel::<Value>();
