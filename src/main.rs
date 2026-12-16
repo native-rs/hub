@@ -280,14 +280,36 @@ mod tests {
         }
     }
     #[test]
+    #[cfg(feature = "owned-lifecycle-review")]
+    fn read_only_review_refuses_all_pilot_app_actions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = Catalog::new(tmp.path().to_path_buf()).unwrap();
+        for (name, id) in [("Pack", "native.pack"), ("Shell", "native.shell")] {
+            let folder = tmp.path().join("Programs/native").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("{name}.exe")), []).unwrap();
+            assert!(c.find(id).is_some());
+            for cmd in [
+                Command::Open { id: id.into() },
+                Command::Folder { id: id.into() },
+                Command::Link { id: id.into(), enabled: false },
+            ] {
+                assert!(perform(&c, cmd).is_err());
+            }
+            assert!(c.enabled(id));
+            assert!(!tmp.path().join(format!("native/components/{id}.off")).exists());
+        }
+    }
+
+    #[test]
     fn manage_without_launching() {
         let root = std::env::temp_dir().join(request(ID, Action::Hello {}).unwrap().request_id);
-        let app = root.join("Programs/native/Pack/Pack.exe");
+        let app = root.join("Programs/native/Run/Run.exe");
         std::fs::create_dir_all(app.parent().unwrap()).unwrap();
         std::fs::write(&app, []).unwrap();
         let c = Catalog::new(root.clone()).unwrap();
         let link = |enabled| Command::Link {
-            id: "native.pack".into(),
+            id: "native.run".into(),
             enabled,
         };
         perform(&c, link(false)).unwrap();
@@ -295,13 +317,13 @@ mod tests {
             perform(
                 &c,
                 Command::Open {
-                    id: "native.pack".into()
+                    id: "native.run".into()
                 }
             )
             .is_err()
         );
         perform(&c, link(true)).unwrap();
-        assert!(c.enabled("native.pack"));
+        assert!(c.enabled("native.run"));
         assert!(app.is_file());
         std::fs::remove_dir_all(root).unwrap();
     }
