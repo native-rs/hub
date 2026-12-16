@@ -1,0 +1,57 @@
+name: Hub 0.6.7 isolated Windows checks
+on:
+  push:
+    branches: [qa/hub-067-session]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-067-session'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build Windows resources, test selector and complete Hub
+        shell: pwsh
+        run: |
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo +1.100.1 test --locked --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.100.1 build --release --locked
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hub-067-windows
+          path: target/release/Hub.exe
+          retention-days: 3
+  gui:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [none, sdk032, sdk033, inno010]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: hub-067-windows
+          path: target/release
+      - run: ./scripts/qa-pack-inno-transition.ps1 -Case ${{ matrix.case }}
+        shell: pwsh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-067-${{ matrix.case }}
+          path: hub-gui-evidence/
+          retention-days: 7
+          if-no-files-found: warn
