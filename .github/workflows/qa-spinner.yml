@@ -1,0 +1,32 @@
+name: Hub update spinner native Windows smoke
+on:
+  push:
+    branches: [qa/hub-update-spinner]
+permissions:
+  contents: read
+jobs:
+  spinner:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-update-spinner'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build candidate and check the worker snapshot gate
+        shell: pwsh
+        run: |
+          cargo +1.100.1 test --locked refresh_retains_previous_snapshot_but_blocks_actions_until_result
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.100.1 build --locked
+      - name: Check real F5 frames
+        shell: pwsh
+        run: ./scripts/qa-spinner.ps1
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-update-spinner-windows
+          path: spinner-evidence/
+          retention-days: 7
+          if-no-files-found: warn
