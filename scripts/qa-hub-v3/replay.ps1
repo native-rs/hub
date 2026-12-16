@@ -24,6 +24,8 @@ $oldName = "Hub-Preview-Setup-$version-x64.exe"
 $oldSetup = Join-Path $env:RUNNER_TEMP $oldName
 $Candidate = (Resolve-Path -LiteralPath $Candidate).Path
 $out = New-Item -ItemType Directory -Force 'hub-v3-qa'
+Add-Type -AssemblyName System.Drawing,System.Windows.Forms
+Add-Type -Path (Join-Path $PSScriptRoot 'SetupIcons.cs')
 if ((Test-Path $key) -or (Test-Path $normal) -or (Test-Path $state)) { throw 'Expected a clean runner' }
 
 function Run($file,[string]$argsText,[int]$expect) {
@@ -84,8 +86,11 @@ function Assert-Installation([string]$expect,[string]$expectedExe) {
     }
     $uninstall = Join-Path $entry.InstallLocation 'Uninstall.exe'
     if (!(Test-Path -LiteralPath $uninstall -PathType Leaf) -or !$entry.UninstallString.Contains($uninstall,[StringComparison]::OrdinalIgnoreCase)) { throw 'Wrong uninstall entry' }
-    $links = @(Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('Programs')) -Filter 'Hub Preview.lnk' -Recurse -File)
-    if ($links.Count -ne 1 -or (New-Object -ComObject WScript.Shell).CreateShortcut($links[0].FullName).TargetPath -ne $actual) { throw 'Shortcut moved, missing or duplicated' }
+    $programs = [Environment]::GetFolderPath('Programs')
+    $links = @(Get-ChildItem -LiteralPath $programs -Filter 'Hub Preview.lnk' -Recurse -File)
+    if ($links.Count -ne 1) { throw "Expected one Hub Preview link in $programs, found $($links.Count)" }
+    $linkTarget=[SetupIcons]::ReadLink($links[0].FullName)
+    if ($linkTarget -ne $actual) { throw "Shortcut $($links[0].FullName) points to '$linkTarget', expected '$actual'" }
     return $links[0].FullName
 }
 Invoke-WebRequest -Uri "https://github.com/native-rs/hub/releases/download/v$version/$oldName" -OutFile $oldSetup -MaximumRetryCount 2 -TimeoutSec 120
@@ -104,8 +109,6 @@ if(!(Test-Path $run)) { $null=New-Item -Path $run }
 $null=New-ItemProperty $run -Name 'native.hub' -PropertyType String -Value $runValue
 $before = Snapshot $dir
 
-Add-Type -AssemblyName System.Drawing,System.Windows.Forms
-Add-Type -Path (Join-Path $PSScriptRoot 'SetupIcons.cs')
 $wizard = Start-Process $Candidate -PassThru
 $hwnd = Wait-ForWindow $wizard
 [void][SetupIcons]::SetForegroundWindow($hwnd)

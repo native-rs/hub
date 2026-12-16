@@ -2,6 +2,21 @@ using System;
 using System.Runtime.InteropServices;
 
 public static class SetupIcons {
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellLinkW {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder path,
+            int limit, IntPtr findData, uint flags);
+    }
+    public static string ReadLink(string source) {
+        object link = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        try {
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(source, 0);
+            var path = new System.Text.StringBuilder(32768);
+            // Do not request a short DOS path or resolve/modify the shortcut.
+            ((IShellLinkW)link).GetPath(path,path.Capacity, IntPtr.Zero,0);
+            return path.ToString();
+        } finally { Marshal.ReleaseComObject(link); }
+    }
     [DllImport("kernel32",CharSet=CharSet.Unicode)] static extern IntPtr LoadLibraryEx(string file, IntPtr zero, uint flags);
     [DllImport("kernel32")] static extern bool FreeLibrary(IntPtr module);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr module, IntPtr resource, uint type, int x, int y, uint flags);
