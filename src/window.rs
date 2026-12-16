@@ -111,7 +111,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         );
                     }
                 }
-                let mut shell_running = crate::versions::shell_running(&catalog);
+                let mut shell_running = None;
                 let mut last_poll = std::time::Instant::now();
                 let mut last_scan = std::time::Instant::now();
                 let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
@@ -363,7 +363,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         refresh = true;
                     }
                     if refresh || changed.is_some() || !online.busy() {
-                        let now = crate::versions::shell_running(&catalog);
+                        let now = crate::versions::shell_running(&subscription.current().apps);
                         refresh |= now != shell_running;
                         shell_running = now;
                     }

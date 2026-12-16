@@ -242,6 +242,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let c = Catalog::new(tmp.path().to_owned()).unwrap();
         let id = String::from("native.shell");
+        let dir = tmp.path().join("Programs/native/Shell");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Shell.exe"), "not an application").unwrap();
+        assert!(c.find(&id).is_some());
+        assert_eq!(c.resolve(&id, None).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         for cmd in [Command::Open { id:id.clone() }, Command::Link { id, enabled: true }] {
             assert_eq!(perform(&c, cmd).unwrap_err().kind(), io::ErrorKind::InvalidInput);
         }

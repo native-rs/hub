@@ -17,8 +17,8 @@ use windows_sys::{
 #[path = "shell_session.rs"]
 mod shell_session;
 pub(crate) use shell_session::{disable_shell, enable_shell};
-pub fn shell_running(c: &native_contracts::runtime::Catalog) -> Option<bool> {
-    let app = c.find("native.shell")?;
+pub fn shell_running(apps: &[Installation]) -> Option<bool> {
+    let app = apps.iter().find(|app| app.id == "native.shell")?;
     shell_session::running(&app.executable)
 }
 fn wide(s: &OsStr) -> Vec<u16> {

@@ -196,6 +196,9 @@ impl Desktop {
             }
             None => {
                 self.menu = None;
+                if a["cmd"] == "shell_session" {
+                    self.local["detail"] = Value::Null;
+                }
                 if a["cmd"] == "preferences" {
                     self.reset_scroll();
                 }
