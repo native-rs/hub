@@ -111,6 +111,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         );
                     }
                 }
+                let mut shell_running = None;
                 let mut last_poll = std::time::Instant::now();
                 let mut last_scan = std::time::Instant::now();
                 let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
@@ -232,12 +233,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             };
                             true
                         }
+                        Ok(Command::ShellSession { .. }) if active.is_some() => {
+                            status = "Сначала заверши текущее действие";
+                            true
+                        }
+                        Ok(Command::Remove { ref id }) if id == "native.shell" && active.is_none()
+                            && !online.busy() && crate::versions::disable_shell(&catalog).is_err() => {
+                            status = "Не удалось отключить Shell. Удаление отменено.";
+                            true
+                        }
                         Ok(Command::Remove { id }) => {
                             if active.is_some() || online.busy() {
                                 status = "Сначала заверши текущее действие"
                             } else {
-                                let current = subscription.current();
-                                let app = current.apps.iter().find(|app| app.id == id);
+                                let current = catalog.find(&id);
+                                let app = current.as_ref();
                                 let found = app.and_then(crate::versions::uninstaller);
                                 let executable = app.map(|app| app.executable.clone());
                                 // Earlier wizards (Inno Setup, NSIS) do not close a running program:
@@ -352,6 +362,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     {
                         refresh = true;
                     }
+                    if refresh || changed.is_some() || !online.busy() {
+                        let now = crate::versions::shell_running(&subscription.current().apps);
+                        refresh |= now != shell_running;
+                        shell_running = now;
+                    }
                     let current = flow_label(&catalog);
                     if !refresh
                         && changed.is_none()
@@ -393,7 +408,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     previous = current;
                     crate::tray::apps(
                         apps.iter()
-                            .filter(|app| app.id != ID && app.enabled)
+                            .filter(|app| app.id != ID && app.id != "native.shell" && app.enabled)
                             .map(|app| (app.id.clone(), app.name.clone()))
                             .collect(),
                     );
@@ -405,7 +420,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let path_switch = crate::versions::path_switch(&catalog).map(|p| {
                         serde_json::json!({"old_version": p.old_version, "version": p.version})
                     });
-                    let payload = serde_json::json!({"path_switch":path_switch,"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
+                    let payload = serde_json::json!({"shell_running":shell_running,"path_switch":path_switch,"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;
                     }

@@ -20,7 +20,7 @@ use std::{
 type Offers = BTreeMap<String, Offer>;
 type Issues = BTreeMap<String, &'static str>;
 enum Event {
-    Checked(Offers, Issues),
+    Checked(Offers, Issues, BTreeMap<String, crate::releases::Target>),
     Progress(u8),
     Finished(Result<Ready>),
 }
@@ -33,6 +33,7 @@ pub struct Online {
     next: Instant,
     offers: Offers,
     issues: Issues,
+    current: BTreeMap<String, crate::releases::Target>,
     failed: Option<&'static str>,
     downloading: Option<String>,
     percent: u8,
@@ -83,6 +84,7 @@ impl Online {
             next: Instant::now(),
             offers: Offers::new(),
             issues: Issues::new(),
+            current: BTreeMap::new(),
             failed: None,
             downloading: None,
             percent: 0,
@@ -96,7 +98,7 @@ impl Online {
         }
     }
     pub fn state(&self) -> Value {
-        json!({"checking":self.checking,"checked":self.checked,
+        json!({"current":self.current.keys().collect::<Vec<_>>(),"checking":self.checking,"checked":self.checked,
             "offers":self.offers,"issues":self.issues,"error":self.failed,"downloading":self.downloading,
             "percent":self.percent,"ready":self.ready.as_ref().map(|r|&r.offer.target.id),
             "queue":self.queue,"total":self.total,"failures":self.failures})
@@ -194,6 +196,7 @@ impl Online {
         }
         self.offers.clear();
         self.issues.clear();
+        self.current.clear();
         self.failures.clear();
         self.checked = None;
         self.next = Instant::now() + Duration::from_secs(6 * 3600);
@@ -206,7 +209,12 @@ impl Online {
             if let Some(t) = versions::target(c, &id) {
                 targets.push(t);
             } else {
-                issues.insert(id, "Не удалось определить версию");
+                let reason = match id.as_str() {
+                    "native.pack" => "Проверь установки Pack в параметрах Windows",
+                    "native.shell" => "Проверь установку Shell в параметрах Windows",
+                    _ => "Не удалось определить версию",
+                };
+                issues.insert(id, reason);
             }
         }
         let tx = self.tx.clone();
@@ -215,6 +223,7 @@ impl Online {
         std::thread::spawn(move || {
             let client = Client::new();
             let mut offers = Offers::new();
+            let mut current = BTreeMap::new();
             let mut blocked = None;
             for target in targets {
                 if let Some(reason) = blocked {
@@ -225,7 +234,7 @@ impl Online {
                     Ok(Some(o)) => {
                         offers.insert(target.id, o);
                     }
-                    Ok(None) => {}
+                    Ok(None) => { current.insert(target.id.clone(), target); }
                     Err(err) => {
                         if crate::releases::blocks_remaining_checks(err) {
                             blocked = Some(err);
@@ -234,7 +243,7 @@ impl Online {
                     }
                 }
             }
-            let _ = tx.send(Event::Checked(offers, issues));
+            let _ = tx.send(Event::Checked(offers, issues, current));
         });
         ""
     }
@@ -292,7 +301,9 @@ impl Online {
             refresh = true;
             match event {
                 Event::Progress(p) => self.percent = p,
-                Event::Checked(mut offers, issues) => {
+                Event::Checked(mut offers, issues, mut current) => {
+                    current.retain(|id,t| versions::target(c,id).as_ref()==Some(t));
+                    self.current = current;
                     offers.retain(|id, o| versions::target(c, id).as_ref() == Some(&o.target));
                     self.offers = offers;
                     self.issues = issues;
@@ -321,6 +332,7 @@ impl Online {
         refresh
     }
     pub fn invalidate(&mut self, c: &Catalog) {
+        self.current.retain(|id,t| versions::target(c,id).as_ref()==Some(t));
         self.offers
             .retain(|id, o| versions::target(c, id).as_ref() == Some(&o.target));
         if let Some(r) = &self.ready
@@ -343,12 +355,26 @@ impl Online {
         {
             return Err("Установка изменилась. Проверь обновления заново.");
         }
-        if o.migration && versions::path_switch(c).is_some() {
+        if id == "native.shell" && quiet {
+            return Err("Shell обновляется отдельно");
+        }
+        if o.migration && quiet {
+            return Err("Для перехода на новую установку нужен мастер");
+        }
+        if id == "native.path" && o.migration && versions::path_switch(c).is_some() {
             return Err("Полный Path уже установлен. Переключи его в Hub.");
         }
         let path = ready.dir.path().join(&o.name);
         let _guard = packages::check_file(&path, o.size, &o.sha256)
             .map_err(|_| "Файл изменён. Загрузи его заново.")?;
+        if id == "native.shell" {
+            if !crate::shell_package::matches(&_guard, version, false) {
+                return Err("Недопустимый установщик Shell");
+            }
+            if !o.fresh {
+                versions::disable_shell(c)?;
+            }
+        }
         if quiet && !closes_application(&path) && c.find(id).is_some_and(|app| in_use(&app.executable)) {
             return Err("Закрой приложение и повтори обновление");
         }
@@ -394,5 +420,5 @@ fn in_use(executable: &std::path::Path) -> bool {
     executable.is_file() && std::fs::OpenOptions::new().write(true).open(executable).is_err()
 }
 fn batchable(id: &str, o: &Offer) -> bool {
-    id != "native.hub" && !o.fresh && !o.migration
+    !matches!(id, "native.hub" | "native.shell") && !o.fresh && !o.migration
 }

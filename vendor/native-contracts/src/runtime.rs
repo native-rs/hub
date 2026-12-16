@@ -54,6 +54,13 @@ pub const COMPONENTS: &[Component] = &[
         actions: &["hub.open"],
     },
     Component {
+        id: "native.shell",
+        name: "Shell",
+        exe: "Shell.exe",
+        default_dir: "native/Shell",
+        actions: &[],
+    },
+    Component {
         id: "native.run",
         name: "Run",
         exe: "Run.exe",
@@ -205,6 +212,11 @@ impl Catalog {
         self.snapshot().apps
     }
     pub fn resolve(&self, id: &str, action: Option<&str>) -> io::Result<PathBuf> {
+        // Hub lists Shell for discovery only. The session button verifies its
+        // installed identity; neither a broker Launch nor a shortcut may skip it.
+        if id == "native.shell" {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let app = self.find(id).ok_or(io::ErrorKind::NotFound)?;
         if !app.enabled {
             return Err(io::ErrorKind::PermissionDenied.into());

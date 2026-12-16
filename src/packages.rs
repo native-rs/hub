@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-const IDS: [&str; 9] = [
+const IDS: [&str; 10] = [
     "native.clip",
     "native.disk",
     "native.find",
@@ -16,6 +16,7 @@ const IDS: [&str; 9] = [
     "native.peek",
     "native.run",
     "native.srez",
+    "native.shell",
 ];
 
 pub fn ids() -> Vec<String> {
