@@ -73,8 +73,14 @@ function Assert-Installation([string]$Version) {
 if (@(Get-HubKeys).Count -or (Test-Path $state) -or (Get-Process Hub -ErrorAction SilentlyContinue)) {
     throw 'Expected a clean runner'
 }
-Invoke-WebRequest -Uri "https://github.com/native-rs/hub/releases/download/v$old/$oldName" -OutFile $oldSetup -MaximumRetryCount 2 -TimeoutSec 120
-if ((Get-FileHash $oldSetup -Algorithm SHA256).Hash -ne $digest) { throw 'Historical installer hash mismatch' }
+for ($i=0; $i -lt 3; $i++) {
+    Invoke-WebRequest -Uri "https://github.com/native-rs/hub/releases/download/v$old/$oldName" -OutFile $oldSetup -Headers @{'Cache-Control'='no-cache'} -MaximumRetryCount 2 -TimeoutSec 120
+    $received=(Get-FileHash $oldSetup -Algorithm SHA256).Hash
+    if ($received -ieq $digest) { break }
+    Write-Host "Rejected $oldName (expected $digest; got $received and $((Get-Item $oldSetup).Length) B)."
+    Start-Sleep -Seconds 2
+}
+if ($received -ine $digest) { throw 'Historical installer hash mismatch' }
 Invoke-Installer $oldSetup $legacyFlags
 if ($Baseline -notin 'preview-066','inno-066') { throw 'Unexpected family for this QA' }
 $expected = @{
