@@ -1,0 +1,56 @@
+name: Public Hub 0.6.6 self-update and Shell on exact published 0.6.7
+on:
+  push:
+    branches: [qa/hub-067-public-self-update]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-067-public-self-update'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [preview-066, inno-066]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install exact baseline, click F5, download release and complete self-update
+        shell: pwsh
+        run: |
+          $digest = if ('${{ matrix.baseline }}' -eq 'inno-066') { 'd10f45b73d07132644027bb30460f8efb5560109cc182c38ece39c5905c730cd' } else { '6fad51c4d6956f5c1524beb84625ea1ae7104f5bdf43374db3ac105b21fab438' }
+          ./scripts/qa-live-066-update.ps1 -Baseline ${{ matrix.baseline }} -ReleaseSha $digest -HubSha256 170A987237EF2BE4FCFDFE0DF46A28FCA1416B913C3364EDF06C342C2EC0EEFB -ExpectedTagCommit 2de804d648d47544985439bc46763d0254901503
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-public-${{ matrix.baseline }}
+          path: hub-gui-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  shell:
+    if: github.repository == 'native-rs/hub' && github.ref == 'refs/heads/qa/hub-067-public-self-update'
+    runs-on: windows-2025
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install exact published Hub, then install and control Shell from its live feed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory hub-setup | Out-Null
+          $file = "hub-setup/Hub-Preview-Setup-0.6.7-x64.exe"
+          Invoke-WebRequest "https://github.com/native-rs/hub/releases/download/v0.6.7/Hub-Preview-Setup-0.6.7-x64.exe" -OutFile $file -MaximumRetryCount 2 -TimeoutSec 120
+          if ((Get-FileHash $file).Hash -ine '6fad51c4d6956f5c1524beb84625ea1ae7104f5bdf43374db3ac105b21fab438') { throw 'Wrong live Hub installer.' }
+          ./scripts/qa-hub-shell-session.ps1 -Live -ExpectedShellHash 2a0283861c95badc1ba7d92d8f134afc6272521c3b3c73f2fd8f10ff31d81ebc
+          if ((Get-Content 'hub-gui-evidence/proof.json' -Raw | ConvertFrom-Json).hub -ine '170A987237EF2BE4FCFDFE0DF46A28FCA1416B913C3364EDF06C342C2EC0EEFB') { throw 'Installed Hub.exe does not match the main run.' }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-public-shell
+          path: hub-gui-evidence/
+          retention-days: 7
+          if-no-files-found: warn
