@@ -14,6 +14,13 @@ use windows_sys::{
     w,
 };
 
+#[path = "shell_session.rs"]
+mod shell_session;
+pub(crate) use shell_session::{disable_shell, enable_shell};
+pub fn shell_running(c: &native_contracts::runtime::Catalog) -> Option<bool> {
+    let app = c.find("native.shell")?;
+    shell_session::running(&app.executable)
+}
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
 }
@@ -118,6 +125,7 @@ fn keys(id: &str) -> &'static [&'static str] {
         "native.disk" => &["native.Disk.Preview"],
         "native.flow" => &["native.Flow", "native.Flow.Preview"],
         "native.pack" => &["native.Pack", "native.Pack.Preview"],
+        "native.shell" => &["native.Shell"],
         "native.run" => &["native.Run", "native.Run.Preview"],
         "native.hub" => &["native.Hub", "native.Hub.Preview"],
         "native.clip" => &["Buffer.Clipboard", "native.Clip.Preview"],
@@ -136,6 +144,10 @@ pub fn version(app: &Installation) -> Option<String> {
 /// folder registered as the installation of this application: the shared native. setup
 /// (`Uninstall.exe`) or the earlier Inno Setup wizard (`unins000.exe`). Hub itself is not offered.
 pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [&'static str])> {
+    if app.id == "native.shell" {
+        shell_session::verified(app)?;
+        return Some((app.executable.parent()?.join("Uninstall.exe"), &["/silent"]));
+    }
     if app.id == "native.hub" {
         return None;
     }
@@ -164,6 +176,10 @@ pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [
     inno.is_file()
         .then_some((inno, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]))
 }
+fn pack_registered() -> bool {
+    keys("native.pack").iter().any(|id| read(&uninstall_key(id), "InstallLocation").is_some())
+}
+
 pub fn target(
     catalog: &native_contracts::runtime::Catalog,
     id: &str,
@@ -181,11 +197,20 @@ pub fn target(
         (env!("CARGO_PKG_VERSION").to_string(), channel)
     } else {
         let Some(app) = catalog.find(id) else {
+            if id == "native.shell" && !shell_session::clean_install() {
+                return None;
+            }
+            if id == "native.pack" && pack_registered() {
+                return None;
+            }
             // Only official packages can be installed from the network.
             return crate::packages::ids().iter().any(|key| key == id).then(|| Target {
                 id: id.into(), version: "0.0.0".into(), channel: crate::releases::Channel::for_fresh_install(id),
             });
         };
+        if id == "native.shell" {
+            shell_session::verified(&app)?;
+        }
         let version = version(&app)?;
         let channel = match id {
             "native.path" => crate::releases::Channel::for_installed_path(
@@ -196,6 +221,12 @@ pub fn target(
             {
                 Preview
             }
+            "native.pack" if version == "0.1.0" && installed_version(&app.executable, "native.Pack").is_some() => {
+                if read(&uninstall_key("native.Pack.Preview"), "InstallLocation").is_some() {
+                    return None;
+                }
+                LegacyPack
+            },
             _ => Stable,
         };
         (version, channel)

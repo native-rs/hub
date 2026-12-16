@@ -45,6 +45,15 @@
     "planned": false
   },
   {
+    "id": "native.shell",
+    "name": "Shell",
+    "group": "system",
+    "help": "Пуск и панель рядом с Проводником",
+    "about": "Дополнительная панель на текущий сеанс. Проводник и штатная панель Windows остаются. Включай и отключай Shell в Hub. Автозапуска нет.",
+    "tags": "оболочка пуск панель задач windows shell",
+    "planned": false
+  },
+  {
     "id": "native.run",
     "name": "Run",
     "group": "system",

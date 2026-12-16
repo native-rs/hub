@@ -54,6 +54,13 @@ pub const COMPONENTS: &[Component] = &[
         actions: &["hub.open"],
     },
     Component {
+        id: "native.shell",
+        name: "Shell",
+        exe: "Shell.exe",
+        default_dir: "native/Shell",
+        actions: &[],
+    },
+    Component {
         id: "native.run",
         name: "Run",
         exe: "Run.exe",

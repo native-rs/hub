@@ -31,6 +31,7 @@ fn product_icon(id: &str) -> Icon {
         "native.flow" => Icon::ArrowSwap,
         "native.pack" => Icon::Archive,
         "native.run" => Icon::Play,
+        "native.shell" => Icon::Desktop,
         "native.find" => Icon::Search,
         "native.peek" => Icon::Eye,
         "native.note" => Icon::Edit,
@@ -398,7 +399,7 @@ impl Desktop {
                         .as_array()
                         .is_some_and(|ids| ids.contains(&p["id"]));
                 let mut controls: Vec<AnyElement> = Vec::new();
-                if id != ID && !broken && (p["app"]["enabled"] == true || key.is_some()) {
+                if id != ID && id != "native.shell" && !broken && (p["app"]["enabled"] == true || key.is_some()) {
                     controls.push(
                         Self::button(
                             format!("key-{id}"),
@@ -440,6 +441,8 @@ impl Desktop {
                             "A–Z, 0–9   ·   Del снять   ·   Esc отменить".to_owned()
                         } else if busy {
                             "Сочетание недоступно".to_owned()
+                        } else if id == "native.shell" {
+                            "Только вручную, на текущий сеанс".to_owned()
                         } else if startup.is_none() {
                             "Автозапуск недоступен".to_owned()
                         } else if id == "native.clip" {
@@ -534,17 +537,23 @@ impl Desktop {
             );
         }
         if asking {
-            let message = if self.local["migration"] == true {
+            let message = if self.local["migration"] == true && id == "native.pack" {
+                "Актуальный Pack использует другой установщик. Оставь папку по умолчанию, чтобы не затронуть старую установку. Hub не удалит старый Pack."
+            } else if self.local["migration"] == true {
                 "Мастер установит актуальный Path отдельно. Старая установка и её настройки останутся на месте. Если Hub продолжит открывать старый Path, нажми «Переключить»."
             } else if id == ID {
                 "Hub закроется и запустит мастер обновления. Остальные приложения останутся на месте."
+            } else if id == "native.shell" && installed {
+                "Hub отключит панель перед обновлением Shell. После установки включи её вручную."
+            } else if id == "native.shell" {
+                "Дополнительная панель рядом с Проводником Windows. Установка не заменит оболочку Windows и не включит автозапуск. После установки нажми «Включить»."
             } else if installed {
                 "Сохраните работу и закройте приложение, в том числе в трее. Затем запустите мастер обновления."
             } else {
                 "Откроется мастер установки. Остальные приложения из каталога установлены не будут."
             };
             let (title, label) = if self.local["migration"] == true {
-                ("Установить актуальный Path?".to_owned(), "Установить")
+                (format!("Установить актуальный {name}?"), "Установить")
             } else if installed {
                 (format!("Обновить {name}?"), "Обновить")
             } else {
@@ -557,13 +566,18 @@ impl Desktop {
                     .on_cancel(dismiss),
             );
         }
-        let about = format!("{subtitle}\n\n{}", text(&p["about"]));
+        let mut about = format!("{subtitle}\n\n{}", text(&p["about"]));
+        if let Some(reason) = online["issues"][id].as_str() {
+            about.push_str(&format!("\n\n{reason}"));
+        }
         let main =
             if offer.is_object() && online["ready"].is_null() && online["downloading"].is_null() {
                 Some((
                     "Загрузить",
                     json!({"ui":"download","id":id,"version":offer["version"]}),
                 ))
+            } else if id == "native.shell" {
+                self.shell_button()
             } else if enabled {
                 Some(("Открыть", json!({"cmd":"open","id":id})))
             } else {
@@ -603,6 +617,7 @@ fn glyph(id: &str, size: f32, ink: Rgb) -> gpui::Svg {
         "native.srez" => product!("srez"),
         "native.clip" => product!("clip"),
         "native.run" => product!("run"),
+        "native.shell" => product!("shell"),
         "native.peek" => product!("peek"),
         "native.find" => product!("find"),
         "native.disk" => product!("disk"),
@@ -649,9 +664,20 @@ impl Desktop {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(id, o)| *id != ID && o["fresh"] != true && o["migration"] != true)
+            .filter(|(id, o)| *id != ID && *id != "native.shell" && o["fresh"] != true && o["migration"] != true)
             .map(|(id, o)| (id.as_str(), o))
             .collect()
+    }
+
+    fn shell_button(&self) -> Option<(&'static str, Value)> {
+        if !self.data["removable"].as_array()?.iter().any(|id| id == "native.shell") {
+            return None;
+        }
+        let running = self.data["shell_running"].as_bool()?;
+        Some((
+            if running { "Отключить" } else { "Включить" },
+            json!({"cmd":"shell_session","enabled":!running}),
+        ))
     }
 
     fn actions(&self, p: &Value) -> Vec<Action> {
@@ -702,7 +728,11 @@ impl Desktop {
                 json!({"cmd":"cancel_download"}),
             ));
         }
-        if linked {
+        if id == "native.shell" {
+            if let Some((label, action)) = self.shell_button() {
+                a.push((label, Icon::Desktop, action));
+            }
+        } else if linked {
             a.push(("Открыть", Icon::Open, json!({"cmd":"open","id":id})));
         }
         a.push((
@@ -710,15 +740,13 @@ impl Desktop {
             Icon::FolderOpen,
             json!({"cmd":"folder","id":id}),
         ));
-        a.push((
-            if linked {
-                "Отключить связь"
-            } else {
-                "Включить связь"
-            },
-            Icon::Link,
-            json!({"cmd":"link","id":id,"enabled":!linked}),
-        ));
+        if id != "native.shell" {
+            a.push((
+                if linked { "Отключить связь" } else { "Включить связь" },
+                Icon::Link,
+                json!({"cmd":"link","id":id,"enabled":!linked}),
+            ));
+        }
         let direct = self.data["removable"]
             .as_array()
             .is_some_and(|r| r.contains(&p["id"]));
@@ -928,7 +956,11 @@ impl Desktop {
                         version.to_owned()
                     })
                     .into_any_element(),
-                enabled.then(|| ("Открыть", json!({"cmd":"open","id":id}), false, false)),
+                if id == "native.shell" {
+                    self.shell_button().map(|(label, action)| (label, action, false, false))
+                } else {
+                    enabled.then(|| ("Открыть", json!({"cmd":"open","id":id}), false, false))
+                },
             )
         } else {
             let label = if p["planned"] == true {
@@ -940,10 +972,24 @@ impl Desktop {
             } else {
                 "Нет установщика"
             };
-            (div().truncate().child(label).into_any_element(), None)
+            let retry = matches!(id, "native.pack" | "native.shell") && o["issues"][id].is_string();
+            (div().truncate().child(if retry { "Не проверено" } else { label }).into_any_element(),
+                retry.then(|| ("Подробнее", json!({"ui":"detail","id":id}), false, false)))
         };
 
-        let hint = if id == "native.flow" && enabled && self.data["flow"].is_string() {
+        let hint = if installed && id == "native.shell" && self.shell_button().is_none() {
+            "Проверь установку или закрой другую копию Shell".to_owned()
+        } else if installed && !offer.is_object() && self.page == "updates" {
+            if let Some(reason) = o["issues"][id].as_str() {
+                reason.to_owned()
+            } else if o["checking"] == true {
+                "Проверяем обновления…".to_owned()
+            } else if o["current"].as_array().is_some_and(|ids| ids.contains(&p["id"])) {
+                "Новых версий нет".to_owned()
+            } else {
+                "Не проверено · нажми F5".to_owned()
+            }
+        } else if id == "native.flow" && enabled && self.data["flow"].is_string() {
             text(&self.data["flow"])
         } else {
             let mut help = text(&p["help"]);
@@ -1268,7 +1314,7 @@ impl Desktop {
                 sections.push(("Сам Hub", vec![&self_product]));
             }
         }
-        if self.page == "main" {
+        if matches!(self.page.as_str(), "main" | "updates") {
             sections.push((
                 "Установленные",
                 found
@@ -1297,11 +1343,20 @@ impl Desktop {
         if self.page == "updates" {
             sections.push((
                 "Установка",
-                catalog
-                    .iter()
-                    .filter(|p| !installed(p) && active(p))
-                    .collect(),
+                found.iter().copied().filter(|p| !installed(p) && active(p)).collect(),
             ));
+            // A missing installation must not look like a checked, up-to-date app.
+            // These are fresh setups, excluded from the count and from Update All.
+            sections.push((
+                "Hub не нашёл на этом ПК",
+                found.iter().copied().filter(|p| !installed(p) && offered(p) && !active(p)).collect(),
+            ));
+        }
+        if self.page == "main" || self.page == "updates" {
+            sections.push(("Требуют проверки", found.iter().copied().filter(|p| {
+                !installed(p) && !offered(p) && !active(p)
+                    && matches!(p["id"].as_str(), Some("native.pack" | "native.shell"))
+            }).collect()));
         }
         let mut any = false;
         for (label, rows) in sections {
@@ -1317,7 +1372,8 @@ impl Desktop {
         let pending: Vec<_> = found
             .iter()
             .copied()
-            .filter(|p| !installed(p) && !offered(p) && !active(p))
+            .filter(|p| !installed(p) && !offered(p) && !active(p)
+                && !(self.page == "main" && matches!(p["id"].as_str(), Some("native.pack" | "native.shell"))))
             .collect();
         if !pending.is_empty()
             && (self.page == "available"
@@ -1396,7 +1452,7 @@ impl Desktop {
                     Self::on(json!({"ui":"page","page":"available"}), cx),
                 )
             } else if self.page == "updates" && o["checked"].is_number() {
-                Empty::new("Всё обновлено")
+                Empty::new("Нет доступных обновлений")
             } else {
                 Empty::new("Проверьте выпуски, чтобы найти установщики")
             };

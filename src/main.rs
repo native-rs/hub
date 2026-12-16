@@ -18,6 +18,8 @@ mod online;
 mod packages;
 #[cfg(any(windows, test))]
 mod releases;
+#[cfg(any(windows, test))]
+mod shell_package;
 #[cfg(windows)]
 mod tray;
 
@@ -72,6 +74,8 @@ enum Command {
     Remove {
         id: String,
     },
+    #[cfg(windows)]
+    ShellSession { enabled: bool },
     InstalledApps,
     Open {
         id: String,
@@ -92,6 +96,18 @@ enum Command {
 
 fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     let req = match cmd {
+        #[cfg(windows)]
+        Command::ShellSession { enabled } => {
+            return Ok(if enabled {
+                versions::enable_shell(c)
+            } else {
+                versions::disable_shell(c).map(|_| "Shell отключён")
+            }.unwrap_or_else(|message| message));
+        }
+        // Never allow generic launch, shortcut or link commands to bypass the session contract.
+        Command::Open { ref id } | Command::Link { ref id, .. } if id == "native.shell" => {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         Command::InstalledApps => {
             #[cfg(windows)]
             {
