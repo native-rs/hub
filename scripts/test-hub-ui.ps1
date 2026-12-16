@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_EVENT_NAME -cne 'pull_request') {
+    $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_REF -cne 'refs/heads/qa/hub-068-ui-replay') {
     throw 'Only run on the disposable hosted Windows machine.'
 }
 $native=Join-Path $env:LOCALAPPDATA 'native'
@@ -174,19 +174,42 @@ try {
     } finally { $settled.Dispose() }
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) {throw 'Hub did not close.'}
     Motion $false
-    $app=Open-Hub; $hwnd=$app.MainWindowHandle
-    [void][SpinnerUi]::ShowWindow($hwnd,3)
-    Focus-Hub
-    $shell.SendKeys('^4'); Start-Sleep -Milliseconds 350
-    $shell.SendKeys('{F5}')
-    $a=Watch-Ring
-    try {
-        $a.Save((Join-Path $out '05-reduced-motion.png'),[Drawing.Imaging.ImageFormat]::Png)
-        Start-Sleep -Milliseconds 320
-        $b=Frame
-        try { if (!(Is-Ring $b) -or (Ck-Region $a $rect) -ne (Ck-Region $b $rect)) {throw 'Animation ran when Windows animation effects were off.'} }
-        finally { $b.Dispose() }
-    } finally { $a.Dispose() }
+    $static=$false
+    for ($attempt=1; $attempt -le 3 -and !$static; $attempt++) {
+        $app=Open-Hub; $hwnd=$app.MainWindowHandle
+        [void][SpinnerUi]::ShowWindow($hwnd,3)
+        Focus-Hub
+        $shell.SendKeys('^4'); Start-Sleep -Milliseconds 350
+        $shell.SendKeys('{F5}')
+        $a=Watch-Ring
+        try {
+            $a.Save((Join-Path $out '05-reduced-motion.png'),[Drawing.Imaging.ImageFormat]::Png)
+            $fingerprint=Ck-Region $a $rect
+            $static=$true
+            for ($frame=1; $frame -le 3; $frame++) {
+                Start-Sleep -Milliseconds 42
+                $b=Frame
+                try {
+                    if (!(Is-Ring $b)) {
+                        $b.Save((Join-Path $out "05a-completed-attempt-$attempt.png"),[Drawing.Imaging.ImageFormat]::Png)
+                        Write-Host "F5 completed after $($frame-1) extra busy frames; not evidence of motion."
+                        $static=$false
+                        break
+                    }
+                    if ((Ck-Region $b $rect) -ne $fingerprint) {
+                        $b.Save((Join-Path $out '05b-motion-violation.png'),[Drawing.Imaging.ImageFormat]::Png)
+                        throw 'The indicator changed between two busy frames with Windows animation effects off.'
+                    }
+                    if ($frame -eq 3) {
+                        $b.Save((Join-Path $out '05b-reduced-motion-last.png'),[Drawing.Imaging.ImageFormat]::Png)
+                        Write-Host 'Four successive busy frames, 42 ms apart, have the same indicator pixels.'
+                    }
+                } finally { $b.Dispose() }
+            }
+        } finally { $a.Dispose() }
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) {throw 'Hub did not close.'}
+    }
+    if (!$static) {throw 'Could not observe four busy frames before the fast release check finished; reduced motion is unverified.'}
     'Windows F5: first-check ring animates and disappears; repeat preserves rendered update row; Windows animations off makes the ring static.'
 } finally {
     if ($app -and !$app.HasExited) { [void]$app.CloseMainWindow(); $null=$app.WaitForExit(15000) }
