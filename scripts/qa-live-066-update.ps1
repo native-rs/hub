@@ -264,7 +264,7 @@ public static class V3Click {
     if (!$wizard) {throw 'No expected Preview self-update wizard.'}
     [void]$shell.AppActivate($wizard.Id)
     Start-Sleep -Milliseconds 600
-    if ([HubUi]::GetForegroundWindow() -ne $wizard.MainWindowHandle -or $wizard.MainWindowTitle -ne 'native. / Установка Hub Preview') {
+    if ([HubUi]::GetForegroundWindow() -ne $wizard.MainWindowHandle -or $wizard.MainWindowTitle -ne 'native. / Установка Hub') {
         throw 'Expected the Hub Preview GPUI installer in focus.'
     }
     $hwnd=$wizard.MainWindowHandle
