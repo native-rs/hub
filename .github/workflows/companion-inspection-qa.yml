@@ -20,4 +20,5 @@ jobs:
       - name: Check exact 0.6.8 inspection functions (no launcher or installer)
         env:
           NATIVE_HUB_HOSTED_QA: '1'
-        run: cargo test --locked --manifest-path qa/companion-inspection/Cargo.toml tests:: -- --nocapture --test-threads=1
+        run: |
+          cargo test --locked --manifest-path qa/companion-inspection/Cargo.toml tests:: -- --nocapture --test-threads=1
