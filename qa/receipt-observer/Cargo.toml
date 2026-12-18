@@ -1,0 +1,9 @@
+[package]
+name = "hub-receipt-observer-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(windows)'.dev-dependencies]
+sha2 = "0.10.9"
+windows-sys = {version = "0.61", features=["Win32_Foundation", "Win32_Storage_FileSystem"]}
