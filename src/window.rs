@@ -77,7 +77,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || {
                 let mut previous = None;
                 let mut active: Option<(String, std::process::Child)> = None;
-                let mut removing: Option<std::path::PathBuf> = None;
+                let mut removing: Option<crate::removal::Removal> = None;
                 let prefs_path =
                     std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
                         .join("native/native.hub/catalog.json");
@@ -259,15 +259,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                             std::fs::OpenOptions::new().write(true).open(exe).is_err()
                                         })
                                 });
-                                match found.filter(|_| !busy).map(|(program, arguments)| {
-                                    std::process::Command::new(program).args(arguments).spawn()
+                                match found.filter(|_| !busy).and_then(|(program, arguments)| {
+                                    let app = app?;
+                                    let receipt = crate::versions::sdk_cleanup_receipt(app, &program, arguments);
+                                    let removal = crate::removal::Removal::new(app.executable.clone(), receipt);
+                                    Some(std::process::Command::new(program).args(arguments).spawn()
+                                        .map(|child| (child, removal)))
                                 }) {
                                     _ if busy => {
                                         status = "Сначала закрой приложение, в том числе в трее"
                                     }
-                                    Some(Ok(child)) => {
+                                    Some(Ok((child, removal))) => {
                                         active = Some((id, child));
-                                        removing = executable;
+                                        removing = Some(removal);
                                         status = "";
                                     }
                                     Some(Err(_)) => status = "Не удалось запустить удаление",
@@ -295,19 +299,30 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             Ok(None) => {}
                             result => {
                                 let ok = result.is_ok_and(|s| s.is_some_and(|x| x.success()));
-                                if let Some(executable) = removing.take() {
-                                    // Gone means gone: a program left on the disk is not removed.
-                                    let gone = ok && !executable.exists();
-                                    if gone {
-                                        clear_stale_registration(active_id, &executable);
+                                if let Some(removal) = removing.as_mut() {
+                                    use crate::removal::Outcome;
+                                    let waiting = removal.waiting();
+                                    let outcome = removal.after_exit(ok, std::time::Instant::now());
+                                    match outcome {
+                                        Outcome::Waiting if !waiting => {
+                                            status = "Завершается удаление…";
+                                            refresh = true;
+                                        }
+                                        Outcome::Waiting => {}
+                                        finished => {
+                                            if finished == Outcome::Complete {
+                                                clear_stale_registration(active_id, &removal.executable);
+                                            }
+                                            status = match finished {
+                                                Outcome::Complete => "Приложение удалено",
+                                                Outcome::TimedOut => "Очистка файлов не завершена. Повтори попытку позже.",
+                                                _ => "Удаление не завершилось. Закрой приложение и повтори.",
+                                            };
+                                            removing = None;
+                                            active = None;
+                                            refresh = true;
+                                        }
                                     }
-                                    status = if gone {
-                                        "Приложение удалено"
-                                    } else {
-                                        "Удаление не завершилось. Закрой приложение и повтори."
-                                    };
-                                    active = None;
-                                    refresh = true;
                                 } else {
                                 if !online.queued() {
                                     status = if ok {
