@@ -10,7 +10,7 @@ use std::{
     ptr::null_mut,
 };
 use windows_sys::{
-    Win32::{Storage::FileSystem::*, System::Registry::*},
+    Win32::{Foundation::ERROR_FILE_NOT_FOUND, Storage::FileSystem::*, System::Registry::*},
     w,
 };
 
@@ -180,6 +180,25 @@ fn pack_registered() -> bool {
     keys("native.pack").iter().any(|id| read(&uninstall_key(id), "InstallLocation").is_some())
 }
 
+// A known companion whose discovery manifest is missing/rejected is not a clean
+// install if its ARP key remains. Only absent registration permits a fresh offer;
+// don't infer an installation path or removal program from this check.
+fn companion_registered_or_unknown(id: &str) -> bool {
+    if !matches!(id, "native.peek" | "native.find" | "native.disk") {
+        return false;
+    }
+    let Some(arp) = preview_key(id) else { return true };
+    let key = uninstall_key(arp);
+    let mut handle = null_mut();
+    let result = unsafe {
+        RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_QUERY_VALUE, &mut handle)
+    };
+    if result == 0 {
+        unsafe { RegCloseKey(handle) };
+    }
+    result != ERROR_FILE_NOT_FOUND
+}
+
 pub fn target(
     catalog: &native_contracts::runtime::Catalog,
     id: &str,
@@ -201,6 +220,9 @@ pub fn target(
                 return None;
             }
             if id == "native.pack" && pack_registered() {
+                return None;
+            }
+            if companion_registered_or_unknown(id) {
                 return None;
             }
             // Only official packages can be installed from the network.

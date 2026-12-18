@@ -260,24 +260,33 @@ mod tests {
     }
 
     #[test]
-    fn known_release_fallback_boundary() {
-        // Documents a separate repair edge case in the baseline, not a feature guarantee.
+    fn known_registration_never_falls_through_to_fresh_on_incomplete_discovery() {
         let arp = Sandbox::new();
         let temp = tempfile::Builder::new()
             .prefix("native-inspection-")
             .tempdir()
             .unwrap();
         let catalog = Catalog::new(temp.path().to_owned()).unwrap();
-        let dir = temp.path().join("Programs/native/apps/peek");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("peek.exe"), b"inert text").unwrap();
-        let key = arp.key("Peek");
-        key.set("DisplayVersion", OsStr::new("0.1.0"));
-        key.set("InstallLocation", dir.as_os_str());
-        // Missing native.json, so the discovery layer does not see an Installation.
-        assert!(catalog.find("native.peek").is_none());
-        let target = versions::target(&catalog, "native.peek").unwrap();
-        assert_eq!(target.version, "0.0.0");
-        println!("Baseline repair edge: ARP present + missing native.json is classified as fresh");
+        for (slug, name, _, manifest) in APPS {
+            let id = format!("native.{slug}");
+            let dir = temp.path().join("Programs/native/apps").join(slug);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{slug}.exe")), b"inert text").unwrap();
+            // The identical incomplete layout is fresh only before the known ARP key exists.
+            assert_eq!(versions::target(&catalog, &id).unwrap().version, "0.0.0");
+            let key = arp.key(name);
+            assert!(versions::target(&catalog, &id).is_none());
+            key.set("DisplayVersion", OsStr::new("0.1.0"));
+            key.set("InstallLocation", dir.as_os_str());
+            assert!(catalog.find(&id).is_none());
+            assert!(versions::target(&catalog, &id).is_none());
+            fs::write(dir.join("native.json"), b"not a manifest").unwrap();
+            assert!(versions::target(&catalog, &id).is_none());
+            write_manifest(&dir, "0.1.0", manifest);
+            assert_eq!(versions::target(&catalog, &id).unwrap().version, "0.1.0");
+            println!(
+                "{name}: known ARP blocks fresh offer for missing/malformed manifest; healthy detection unchanged"
+            );
+        }
     }
 }
