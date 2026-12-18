@@ -1,0 +1,23 @@
+name: Current Hub companion inspection
+on:
+  push:
+    branches: [qa/hub-companion-inspection-dec18]
+permissions:
+  contents: read
+jobs:
+  inspection:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Record environment and source
+        run: |
+          Get-ComputerInfo -Property OsName,OsBuildNumber
+          rustc --version
+          git rev-parse HEAD
+      - name: Check exact 0.6.8 inspection functions (no launcher or installer)
+        env:
+          NATIVE_HUB_HOSTED_QA: '1'
+        run: cargo test --locked --manifest-path qa/companion-inspection/Cargo.toml tests:: -- --nocapture --test-threads=1

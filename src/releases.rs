@@ -762,3 +762,9 @@ mod tests {
         println!("{}: {} bytes, sha256 {}", offer.name, offer.size, offer.sha256);
     }
 }
+
+// QA branch only: call the production selector without opening a network connection.
+#[cfg(test)]
+pub(crate) fn select_for_qa(t: &Target, source: impl Read) -> Result<Option<Offer>> {
+    select(t, source)
+}
