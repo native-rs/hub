@@ -1,0 +1,42 @@
+name: Real Hub detail and settings acceptance
+on:
+  push:
+    branches: [qa/verified-hub-pages-0610]
+    paths: ['tools/qa-hub-pages/**','.github/workflows/qa-verified-hub-pages.yml']
+permissions: {contents: read, actions: read}
+jobs:
+  capture:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: '17300524186'
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: 50466067988
+          merge-multiple: true
+      - shell: pwsh
+        run: ./tools/qa-hub-pages/check.ps1 -CandidateDir candidate
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: installed-hub-pages
+          path: screen-evidence/
+          if-no-files-found: warn
+  verify:
+    needs: capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v5
+        with: {name: installed-hub-pages, path: screens}
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 tools/qa-hub-pages/verify.py screens
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: installed-hub-pages-with-proof
+          path: screens/
