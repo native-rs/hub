@@ -1,0 +1,78 @@
+name: Public Hub 0.6.12 installer and real hotkey actions
+on:
+  push:
+    branches: [qa/public-hub-0612-verification]
+permissions: {contents: read}
+jobs:
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [stable, preview]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Use actual released client to fetch verified same-family update
+        shell: pwsh
+        run: ./scripts/test-public-hub-0612.ps1 -Family ${{ matrix.family }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-hub-family-${{ matrix.family }}
+          path: public-hub-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
+  published-binding:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [clip, srez, clip-old, srez-old]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Download the published Hub installer without rebuilding it
+        shell: pwsh
+        run: |
+          $release=Invoke-RestMethod 'https://api.github.com/repos/native-rs/hub/releases/latest' -TimeoutSec 30
+          if($release.tag_name -cne 'v0.6.12' -or $release.prerelease -or $release.draft -or $release.target_commitish -cne '9ac4dbedaa47999aed4353c8c42ba763c0b096a1'){throw 'Not the exact public Hub'}
+          $regular=@($release.assets|Where-Object name -ceq 'Hub-Setup-0.6.12-x64.exe')
+          if($regular.Count -ne 1 -or $regular[0].digest -cne 'sha256:6d344fdf4e2a6282259adf38635ceacb6fec0620db46bb1ebff2cefc536f5bc3' -or $regular[0].state -cne 'uploaded'){throw 'Unexpected official Hub asset'}
+          $file=Join-Path $env:RUNNER_TEMP 'Hub-Setup-0.6.12-x64.exe'
+          Invoke-WebRequest 'https://github.com/native-rs/hub/releases/download/v0.6.12/Hub-Setup-0.6.12-x64.exe' -OutFile $file -TimeoutSec 120 -MaximumRetryCount 2
+          if((Get-Item $file).Length -ne 7188433 -or (Get-FileHash $file).Hash -ine '6d344fdf4e2a6282259adf38635ceacb6fec0620db46bb1ebff2cefc536f5bc3'){throw 'Published installer bytes differ'}
+      - name: Use the public installed Hub menu against the pinned official provider
+        shell: pwsh
+        env:
+          OWNER: ${{ matrix.provider }}
+        run: |
+          $file=Join-Path $env:RUNNER_TEMP 'Hub-Setup-0.6.12-x64.exe'
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $file -HubBinarySha '94cab001e13749610be78e20ecb7cc6de1a95c5389ba351ebe19dffb5578dea0'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: binding-ui-${{ matrix.provider }}
+          path: candidate-hub-*-evidence/
+          if-no-files-found: warn
+  published-visible-ack:
+    needs: published-binding
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { pattern: binding-ui-*, path: screens }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/qa-live-binding/check-ui.py screens
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: exact-public-ack-statuses, path: screens/verification/ }
