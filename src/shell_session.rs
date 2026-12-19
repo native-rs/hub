@@ -25,7 +25,7 @@ use windows_sys::{
 const INVALID: &str =
     "Не удалось подтвердить установку Shell. Проверь «Установленные приложения» Windows.";
 
-fn plain(path: &Path) -> bool {
+pub(super) fn plain(path: &Path) -> bool {
     matches!(path.components().next(),Some(Component::Prefix(prefix)) if matches!(prefix.kind(),Prefix::Disk(_)))
         && path.is_absolute()
         && !path.components().any(|c| matches!(c, Component::ParentDir))

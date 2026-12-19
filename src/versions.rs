@@ -219,6 +219,46 @@ pub(crate) fn sdk_cleanup_receipt(
     None
 }
 
+#[cfg(feature = "qa-runtime-binding")]
+pub(crate) fn checked_runtime_owner(
+    app: &Installation,
+    id: &str,
+    expected_sha: &str,
+) -> Option<std::fs::File> {
+    if app.id != id || !matches!(id, "native.clip" | "native.srez") {
+        return None;
+    }
+    let marker = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("native/components")
+        .join(format!("{id}.path"));
+    let owner = &app.executable;
+    if !shell_session::plain(&marker) || !shell_session::plain(owner) {
+        return None;
+    }
+    let mut registered = String::new();
+    use std::io::Read;
+    std::fs::File::open(marker)
+        .ok()?
+        .take(131073)
+        .read_to_string(&mut registered)
+        .ok()?;
+    if registered.len() > 131072 || Path::new(registered.trim_end()) != owner {
+        return None;
+    }
+    let remover = owner.parent()?.join("Uninstall.exe");
+    if !shell_session::plain(&remover) {
+        return None;
+    }
+    sdk_cleanup_receipt(app, &remover, &["/silent"])?;
+    let len = owner.metadata().ok()?.len();
+    if !(1..=96 * 1024 * 1024).contains(&len) {
+        return None;
+    }
+    // Same pinned first-party executable used by the app-side release/reacquire gates;
+    // protect the bytes from replacement while contacting the running verified instance.
+    crate::packages::check_file(owner, len, expected_sha).ok()
+}
+
 fn pack_registered() -> bool {
     keys("native.pack").iter().any(|id| read(&uninstall_key(id), "InstallLocation").is_some())
 }

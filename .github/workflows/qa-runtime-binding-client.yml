@@ -1,0 +1,28 @@
+name: Build opt-in QA Hub runtime binding client
+on:
+  push:
+    branches: ['qa/real-hub-runtime-binding']
+permissions: { contents: read }
+jobs:
+  qa-client:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Configure Windows resources for the actual desktop app
+        shell: pwsh
+        run: |
+          $rc=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          Pop-Location
+      - run: cargo test --locked --features qa-runtime-binding
+      - run: cargo build --release --locked --features qa-runtime-binding
+      - run: Get-FileHash target/release/Hub.exe
+      - uses: actions/upload-artifact@v5
+        with:
+          name: isolated-runtime-ack-client
+          path: target/release/Hub.exe
+          retention-days: 7

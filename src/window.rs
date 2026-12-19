@@ -283,6 +283,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             true
                         }
                         Ok(Command::Refresh) => true,
+                        #[cfg(feature = "qa-runtime-binding")]
+                        Ok(Command::Link { id, enabled }) => {
+                            status = crate::runtime_binding_qa::set(&catalog, &id, enabled)
+                                .unwrap_or("Не удалось сохранить состояние связи.");
+                            true
+                        }
                         Ok(cmd) => {
                             status = perform(&catalog, cmd).unwrap_or_else(|e| {
                                 if e.kind() == io::ErrorKind::PermissionDenied {

@@ -195,6 +195,8 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
 }
 #[cfg(windows)]
 mod versions;
+#[cfg(all(windows, feature = "qa-runtime-binding"))]
+mod runtime_binding_qa;
 #[cfg(windows)]
 mod window;
 fn main() {
