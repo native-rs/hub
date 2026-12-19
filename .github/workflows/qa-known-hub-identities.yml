@@ -1,0 +1,43 @@
+name: Capture historical Hub NSIS identities
+on:
+  push:
+    branches: [qa/hub-nsis-identities-20261219]
+permissions: {contents: read}
+jobs:
+  collect:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      matrix:
+        version: ['0.6.0','0.6.1']
+    steps:
+      - name: Hash only the authentic installed tree and ARP row on an empty profile
+        env:
+          BASELINE: ${{ matrix.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub'){throw 'Hosted Hub only'}
+          $v=$env:BASELINE
+          $pin=@{'0.6.0'='ef471e307c0a4f7d14b7317317200c279f452d399e32605ef80fc8a42baf6150';'0.6.1'='dbd5369b272ee561bc5a4e1b72ad83bb06e7fce18b9b5a7f8cd82b1a358bc603'}[$v]
+          if(!$pin){throw 'Unknown version'}
+          $dir=Join-Path $env:LOCALAPPDATA 'Programs/native/Hub Preview'
+          $row='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub.Preview_is1'
+          if((Test-Path $row) -or (Test-Path $dir)){throw 'Not a clean profile'}
+          $f=Join-Path $env:RUNNER_TEMP 'original.exe'
+          Invoke-WebRequest "https://github.com/native-rs/hub/releases/download/v$v/Hub-Preview-Setup-$v-x64.exe" -OutFile $f -TimeoutSec 120 -MaximumRetryCount 2
+          if((Get-FileHash $f).Hash -ine $pin){throw 'Unexpected official release digest'}
+          $p=Start-Process $f -ArgumentList '/S' -PassThru
+          try{$null=$p.Handle;if(!$p.WaitForExit(90000) -or $p.ExitCode){throw 'Baseline failed'}}finally{$p.Dispose()}
+          $key=Get-Item $row
+          if($key.GetValue('InstallLocation') -ne $dir -or $key.GetValue('DisplayVersion') -cne $v){throw 'Wrong identity'}
+          $files=@(Get-ChildItem -LiteralPath $dir -File -Recurse -Force|ForEach-Object {[ordered]@{path=[IO.Path]::GetRelativePath($dir,$_.FullName);bytes=$_.Length;sha256=(Get-FileHash $_.FullName).Hash.ToLowerInvariant()}})
+          $reg=[ordered]@{};foreach($n in $key.GetValueNames()){$reg[$n]=@($key.GetValueKind($n).ToString(),$key.GetValue($n))}
+          $proof=[ordered]@{v=$v;asset=$pin;files=$files;registry=$reg}
+          $proof|ConvertTo-Json -Depth 6|Set-Content "baseline-$v.json"
+          Write-Host ('HUB_OLD_BASELINE='+($proof|ConvertTo-Json -Depth 6 -Compress))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hub-genuine-unmodified-${{ matrix.version }}
+          path: baseline-*.json
+          retention-days: 7
