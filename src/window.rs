@@ -76,6 +76,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let tray_send = send.clone();
             std::thread::spawn(move || {
                 let mut previous = None;
+                let mut binding_feedback: Option<(&'static str, std::time::Instant)> = None;
                 let mut active: Option<(String, std::process::Child)> = None;
                 let mut removing: Option<crate::removal::Removal> = None;
                 let prefs_path =
@@ -127,7 +128,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         Duration::from_secs(2)
                     };
                     let mut status = "";
-                    let mut refresh = match events.recv_timeout(delay) {
+                    let event = events.recv_timeout(delay);
+                    if matches!(&event, Ok(cmd) if !matches!(cmd, Command::Refresh)) {
+                        binding_feedback = None;
+                    }
+                    let mut refresh = match event {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             if let Some(id) = core.pressed() {
@@ -280,6 +285,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             true
                         }
                         Ok(Command::Refresh) => true,
+                        Ok(Command::Link { id, enabled }) if crate::runtime_binding::owner(&id).is_some() => {
+                            status = crate::runtime_binding::set(&catalog, &id, enabled)
+                                .unwrap_or("Не удалось сохранить состояние связи.");
+                            binding_feedback = Some((status, std::time::Instant::now()));
+                            true
+                        }
                         Ok(cmd) => {
                             status = perform(&catalog, cmd).unwrap_or_else(|e| {
                                 if e.kind() == io::ErrorKind::PermissionDenied {
@@ -432,6 +443,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let path_switch = crate::versions::path_switch(&catalog).map(|p| {
                         serde_json::json!({"old_version": p.old_version, "version": p.version})
                     });
+                    // Keep the result of the user's click legible during ordinary feed polls,
+                    // but do not imply it is a continuously monitored key state.
+                    if status.is_empty() {
+                        status = binding_feedback
+                            .filter(|(_, since)| since.elapsed() < Duration::from_secs(8))
+                            .map_or("", |(message, _)| message);
+                    } else if binding_feedback.is_some_and(|(message, _)| message != status) {
+                        binding_feedback = None;
+                    }
                     let payload = serde_json::json!({"shell_running":shell_running,"path_switch":path_switch,"removable":removable,"removing":removing.is_some(),"core":core.state(apps),"online":online.state(),"preferences":preferences,"apps":apps,"manifests":snapshot.manifests,"rejected":snapshot.rejected,"flow":previous,"status":status,"versions":versions,"installing":active.as_ref().map(|(id,_)|id)});
                     if publish.send_blocking(payload).is_err() {
                         break;

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 8a57654a9e8b7241ddeb92e9d483a6d28701c034
+  NATIVE_SETUP_REV: 21ad6b0c4c46c0bdcb8ce13680666b4601e0676c
 jobs:
   desktop:
     outputs:
@@ -241,6 +241,53 @@ jobs:
           FIXTURES: ${{ matrix.fixtures }}
         run: ./scripts/test-registered-removal.ps1 -Group $env:FIXTURES
 
+  live-binding:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [clip, srez, clip-old, srez-old]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: native-hub-setup, path: candidate }
+      - name: Use the installed Hub and exact official provider packages
+        shell: pwsh
+        env:
+          OWNER: ${{ matrix.provider }}
+          HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: |
+          $p=(Get-Item -LiteralPath 'candidate/Hub-Setup-0.6.12-x64.exe').FullName
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $p -HubBinarySha $env:HUB_BINARY
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: binding-ui-${{ matrix.provider }}
+          path: candidate-hub-*-evidence/
+          if-no-files-found: warn
+  live-binding-text:
+    needs: live-binding
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { pattern: binding-ui-*, path: screens }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/qa-live-binding/check-ui.py screens
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: binding-ui-readable
+          path: screens/verification/
+
   upgrade:
     needs: desktop
     runs-on: windows-latest
@@ -250,7 +297,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069, preview-0610, inno-0610]
+        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069, preview-0610, inno-0610, preview-0611, inno-0611]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -320,7 +367,7 @@ jobs:
           if-no-files-found: warn
 
   preview:
-    needs: [desktop, upgrade, registered-removal]
+    needs: [desktop, upgrade, registered-removal, live-binding-text]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

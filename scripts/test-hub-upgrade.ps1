@@ -3,7 +3,7 @@
 # Run each baseline in a separate disposable Windows job, never on a user's machine.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('nsis-060','nsis-061','nsis-062','nsis-063','preview-064','preview-065','inno-065','preview-066','inno-066','preview-067','inno-067','preview-068','inno-068','preview-069','inno-069','preview-0610','inno-0610')][string]$Baseline,
+    [Parameter(Mandatory)][ValidateSet('nsis-060','nsis-061','nsis-062','nsis-063','preview-064','preview-065','inno-065','preview-066','inno-066','preview-067','inno-067','preview-068','inno-068','preview-069','inno-069','preview-0610','inno-0610','preview-0611','inno-0611')][string]$Baseline,
     [Parameter(Mandatory)][string]$CandidateDir,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$HubSha256
 )
@@ -28,6 +28,8 @@ $cases = @{
     'inno-069' = @('0.6.9', 'ff6fe9aa8d5547e2123a51cf2fc5b5ea7911c1ac18cfc611c4bbba1f6acec8f1')
     'preview-0610' = @('0.6.10', '060a2cdf91668e41697c19442743e0e3b10be340d85f8c81ec86a3f1f1e6c866')
     'inno-0610' = @('0.6.10', '41d0aa1c68434304c2c91885730c306b164773a400b79c057c5722bb480225df')
+    'preview-0611' = @('0.6.11', 'f8d613e7ad086291bb01c732e85c8c16a81a71070408fd17d4048fb6432b5b37')
+    'inno-0611' = @('0.6.11', '0ba116c8273eb082ea1cdebb487d9f84528bd2417a8a86d1f354c46f5595b5f0')
     'inno-068' = @('0.6.8', 'bdc86681c65cad06e4aa63e10079724d6a1c5b349a7bd06a7a3696a40c8902d2')
 }
 $old, $digest = $cases[$Baseline]
