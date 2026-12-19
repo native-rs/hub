@@ -147,14 +147,24 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         }
         Command::Refresh => return Ok(""),
         Command::Link { id, enabled } => {
-            if id == ID || c.find(&id).is_none() {
-                return Err(io::ErrorKind::NotFound.into());
+            if id == ID {
+                return Err(io::ErrorKind::InvalidInput.into());
             }
+            let before = c.find(&id).ok_or(io::ErrorKind::NotFound)?;
             c.set_enabled(&id, enabled)?;
-            return Ok(if enabled {
-                "Связь включена"
-            } else {
-                "Связь отключена. Файлы и настройки сохранены."
+            let after = c.find(&id).ok_or(io::ErrorKind::NotFound)?;
+            if after.executable != before.executable || after.enabled != enabled {
+                return Err(io::Error::other("Каталог изменился во время переключения"));
+            }
+            // This controls discovery/routing only. Neither released provider acknowledges that
+            // it relinquished its own Windows key. Never send a probe to an unverified version.
+            return Ok(match (id.as_str(), enabled) {
+                ("native.clip", false) => "Связь с Clip отключена. Hub не менял Win+V.",
+                ("native.clip", true) => "Связь с Clip включена. Hub не менял Win+V.",
+                ("native.srez", false) => "Связь со Срезом отключена. Hub не менял Win+Shift+S.",
+                ("native.srez", true) => "Связь со Срезом включена. Hub не менял Win+Shift+S.",
+                (_, true) => "Связь включена",
+                (_, false) => "Связь отключена. Файлы и настройки сохранены.",
             });
         }
         Command::Folder { id } => {
@@ -263,6 +273,27 @@ mod tests {
             r#"{"cmd":"open","id":"native.path","args":["x"]}"#,
         ] {
             assert!(serde_json::from_str::<Command>(s).is_err());
+        }
+    }
+    #[test]
+    fn released_owner_toggle_controls_routing_not_its_windows_shortcut() {
+        let root = tempfile::tempdir().unwrap();
+        let c = Catalog::new(root.path().to_owned()).unwrap();
+        for (id, dir, file, chord) in [
+            ("native.clip", "Buffer", "Buffer.exe", "Win+V"),
+            ("native.srez", "Srez", "Srez.exe", "Win+Shift+S"),
+        ] {
+            let exe = root.path().join("Programs").join(dir).join(file);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, "fixture only; never execute").unwrap();
+            for enabled in [false, true, false] {
+                let cmd = Command::Link { id: id.into(), enabled };
+                let notice = perform(&c, cmd).unwrap();
+                assert!(notice.contains(chord) && notice.contains("Hub не менял"));
+                assert_eq!(c.find(id).unwrap().enabled, enabled);
+                assert_eq!(c.resolve(id, None).is_ok(), enabled);
+                assert_eq!(std::fs::read_to_string(&exe).unwrap(), "fixture only; never execute");
+            }
         }
     }
     #[test]
