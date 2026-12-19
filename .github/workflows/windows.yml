@@ -213,6 +213,35 @@ jobs:
           path: dist/Hub-Preview-Setup-*-x64.exe
           if-no-files-found: error
 
+  batch-receipt:
+    if: github.event_name == 'pull_request'
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v5
+        with: { name: native-hub-setup, path: candidate }
+      - uses: actions/download-artifact@v5
+        with: { name: hub-removal-tests, path: verified-tests }
+      - name: Real Hub F5 and batch; preserve disabled-link standalone mode
+        shell: pwsh
+        env:
+          HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: |
+          $setup=@(Get-ChildItem candidate/Hub-Setup-*-x64.exe)
+          if ($setup.Count -ne 1 -or $setup[0].Name -notmatch '^Hub-Setup-([0-9]+\.[0-9]+\.[0-9]+)-x64\.exe$') { throw 'Expected exact single standard candidate' }
+          $version=$Matches[1]
+          & ./scripts/test-batch-receipt.ps1 -HubSetup $setup[0].FullName -HubBinarySha $env:HUB_BINARY -Tests (Get-Item verified-tests/hub-removal-tests.exe).FullName -HubVersion $version
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: verified-batch-and-standalone
+          path: ${{ runner.temp }}/live-companion-hub-proof
+          retention-days: 7
+
   registered-removal:
     needs: desktop
     runs-on: windows-2025
