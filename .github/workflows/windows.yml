@@ -242,6 +242,20 @@ jobs:
           path: ${{ runner.temp }}/live-companion-hub-proof
           retention-days: 7
 
+  batch-receipt-text:
+    if: github.event_name == 'pull_request'
+    needs: batch-receipt
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v5
+        with: { name: verified-batch-and-standalone, path: proof }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/check-batch-result.py proof
+
   registered-removal:
     needs: desktop
     runs-on: windows-2025

@@ -140,7 +140,7 @@ try {
         [IO.File]::WriteAllText($note[$slug],'fixture data to retain')
     }
     $null=New-Item -ItemType Directory -Force (Split-Path $prefs)
-    [IO.File]::WriteAllText($prefs,'{"list":false,"alphabetical":false,"automatic":false,"tray":false,"theme":"light"}')
+    [IO.File]::WriteAllText($prefs,'{"list":true,"alphabetical":false,"automatic":false,"tray":false,"theme":"light"}')
     $prevPrefs=Sha $prefs
     $script:keyboard=New-Object -ComObject WScript.Shell
     # Simulate the child exit status only; check against the actual unchanged 0.1.1 install.
@@ -176,6 +176,11 @@ try {
     } until(($versions -join ',') -ceq '0.1.2,0.1.2,0.1.2' -or [DateTime]::UtcNow -gt $until)
     $frame=Shot $w 'updated-in-place';$frame.Dispose()
     if(($versions -join ',') -cne '0.1.2,0.1.2,0.1.2'){throw ('Hub did not apply all three remote installers; versions '+($versions -join ','))}
+    # Catch the visible completion message as the last installer exits; verify outside the app.
+    for($i=0;$i -lt 24;$i++){
+        $frame=Shot $w ("result-{0:D2}" -f $i);$frame.Dispose()
+        Start-Sleep -Milliseconds 200
+    }
     foreach($n in 'Peek','Find','Disk'){
         $slug=$n.ToLowerInvariant()
         $dir=Installed $n '0.1.2' $spec[$slug][2]
@@ -201,7 +206,14 @@ try {
     $until=[DateTime]::UtcNow.AddSeconds(25)
     do {Start-Sleep -Milliseconds 200;$peek=@(Get-Process Peek -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $peekExe -and $_.MainWindowHandle -and $_.Responding})} until($peek.Count -eq 1 -or [DateTime]::UtcNow -gt $until)
     if($peek.Count -ne 1 -or !(Test-Path -LiteralPath $flag)){throw 'Disabled-link standalone Peek did not open'}
+    # Close only this verified stand-alone PID before testing inter-app routes.
+    [void]$peek[0].CloseMainWindow()
+    if (!$peek[0].WaitForExit(6000)){throw 'Could not close the verified standalone Peek'}
     $target.gates.standalone_while_unlinked=$true
+    . "$PSScriptRoot/qa-live-binding/peek-after-batch.ps1"
+    Test-PeekAfterBatch $hub $hubExe $peekExe $txt $flag $evidence
+    $target.gates.peek_disabled_path_fallback=$true
+    $target.gates.peek_enabled_path_provider=$true
     $target.gates.recheck_no_batch=$true
     $target.result='PASS'
     Write-Host 'PASS actual public Hub: F5, updates, batch confirmation, three verified payloads installed in-place, recheck.'
