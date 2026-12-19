@@ -2843,7 +2843,7 @@ dependencies = [
 [[package]]
 name = "native-bridge"
 version = "0.1.0"
-source = "git+https://github.com/native-rs/bridge?rev=bf3383b65124828ca213c6b1b1e4d79484c463a4#bf3383b65124828ca213c6b1b1e4d79484c463a4"
+source = "git+https://github.com/native-rs/bridge?rev=9e259f8dda250699f5ff937f9549b802e9d83e2e#9e259f8dda250699f5ff937f9549b802e9d83e2e"
 dependencies = [
  "native-contracts",
  "serde_json",
@@ -2854,7 +2854,7 @@ dependencies = [
 [[package]]
 name = "native-contracts"
 version = "0.1.0"
-source = "git+https://github.com/native-rs/sdk?rev=3c71f9487a1e1faae5a0d95e26dc4301225f1580#3c71f9487a1e1faae5a0d95e26dc4301225f1580"
+source = "git+https://github.com/native-rs/sdk?rev=20a032efec294e3efb025d9d46b6d5470c52b8b6#20a032efec294e3efb025d9d46b6d5470c52b8b6"
 dependencies = [
  "serde",
  "serde_json",
@@ -2863,7 +2863,7 @@ dependencies = [
 
 [[package]]
 name = "native-hub"
-version = "0.6.11"
+version = "0.6.12"
 dependencies = [
  "async-channel",
  "gpui",

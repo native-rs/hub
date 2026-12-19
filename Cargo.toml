@@ -1,6 +1,6 @@
 [package]
 name = "native-hub"
-version = "0.6.11"
+version = "0.6.12"
 edition = "2024"
 publish = false
 
@@ -12,8 +12,8 @@ path = "src/main.rs"
 ureq = {version = "3.5", default-features = false, features = ["rustls","platform-verifier"]}
 tempfile = "3"
 sha2 = "0.10.9"
-native-contracts = {git="https://github.com/native-rs/sdk",rev="3c71f9487a1e1faae5a0d95e26dc4301225f1580"}
-native-bridge = {git="https://github.com/native-rs/bridge",rev="bf3383b65124828ca213c6b1b1e4d79484c463a4"}
+native-contracts = {git="https://github.com/native-rs/sdk",rev="20a032efec294e3efb025d9d46b6d5470c52b8b6"}
+native-bridge = {git="https://github.com/native-rs/bridge",rev="9e259f8dda250699f5ff937f9549b802e9d83e2e"}
 serde = {version="1",features=["derive"]}
 serde_json = "1"
 
@@ -28,4 +28,4 @@ windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_Library
 
 # Share the exact request and installation types with the maintained native-bridge.
 [patch."https://github.com/native-rs/bridge"]
-native-contracts = {git="https://github.com/native-rs/sdk",rev="3c71f9487a1e1faae5a0d95e26dc4301225f1580"}
+native-contracts = {git="https://github.com/native-rs/sdk",rev="20a032efec294e3efb025d9d46b6d5470c52b8b6"}

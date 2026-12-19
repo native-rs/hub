@@ -190,6 +190,12 @@ pub(crate) fn uninstaller(app: &Installation) -> Option<(PathBuf, &'static [&'st
     Some((entry.path, entry.args))
 }
 
+/// Return the exact registered SDK program for the same ARP key.
+pub(super) fn verified_sdk(app: &Installation, key: &[u16]) -> Option<PathBuf> {
+    let entry = registered(app)?;
+    (entry.args == SDK && entry.uninstall_key == key).then_some(entry.path)
+}
+
 /// Hold the selected local remover against replacement while revalidating and starting it.
 pub(crate) fn start_removal(
     app: &Installation,

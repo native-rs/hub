@@ -202,6 +202,44 @@ pub(crate) fn sdk_cleanup_receipt(
     None
 }
 
+/// Match only the approved official SDK installation, not merely its semver or catalog label.
+/// Ok(None) means an older or independently packaged app, not a confirmed key state.
+pub(crate) fn checked_binding_owner(
+    app: &Installation,
+    proof: &crate::runtime_binding::Proof,
+) -> std::io::Result<Option<(std::fs::File, std::fs::File, std::fs::File)>> {
+    use std::{fs, io::{ErrorKind, Read}, os::windows::fs::OpenOptionsExt};
+    let short_key = proof.arp.strip_suffix("_is1").ok_or(ErrorKind::InvalidData)?;
+    let key = uninstall_key(short_key);
+    if read_optional(&key, "DisplayVersion")?.as_deref() != Some(proof.version()) {
+        return Ok(None);
+    }
+    let exe = &app.executable;
+    if !shell_session::plain(exe) || exe.file_name().and_then(OsStr::to_str) != Some(proof.exe.as_str())
+        || read_optional(&key, "Publisher")?.as_deref() != Some(proof.publisher.as_str())
+        || installed_version(exe, short_key).as_deref() != Some(proof.version())
+        || read_optional(&key, "DisplayIcon")?.as_deref() != exe.to_str()
+    {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let marker = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(ErrorKind::NotFound)?)
+        .join("native/components").join(format!("{}.path", app.id));
+    if !shell_session::plain(&marker) { return Err(ErrorKind::InvalidData.into()); }
+    let keep_marker = fs::OpenOptions::new().read(true).share_mode(1).open(marker)?;
+    let mut registered_exe = String::new();
+    (&keep_marker).take(131073).read_to_string(&mut registered_exe)?;
+    if registered_exe.len() > 131072 || Path::new(registered_exe.trim_end()) != exe {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let receipt = registered_removal::verified_sdk(app, &key).ok_or(ErrorKind::InvalidData)?;
+    let keep_receipt = fs::OpenOptions::new().read(true).share_mode(1).open(&receipt)?;
+    if registered_removal::verified_sdk(app, &key).as_deref() != Some(receipt.as_path()) {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let keep_payload = crate::packages::check_file(exe, proof.exe_bytes, &proof.exe_sha256)?;
+    Ok(Some((keep_marker, keep_receipt, keep_payload)))
+}
+
 fn pack_registered() -> bool {
     keys("native.pack").iter().any(|id| read(&uninstall_key(id), "InstallLocation").is_some())
 }
