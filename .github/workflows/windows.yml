@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: da42e41f3898229e9afb37d118ade1d19195b204
+  NATIVE_SETUP_REV: 8a57654a9e8b7241ddeb92e9d483a6d28701c034
 jobs:
   desktop:
     outputs:
@@ -39,6 +39,22 @@ jobs:
           if ((Get-FileHash $package -Algorithm SHA256).Hash -ne '5ec47343a6de262a6fa92d21bd74bac061063fe49ac1d8e8d981366d6eaded81') { throw 'Unexpected Run fixture' }
           cargo test --locked real_run_sdk_cleanup_then_explicit_reinstall -- --ignored --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Prepare the exact compiled ownership test executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $artifacts = @(cargo test --locked --no-run --bin Hub --message-format json | ForEach-Object {
+            $entry=$_|ConvertFrom-Json
+            if($entry.reason -eq 'compiler-artifact' -and $entry.target.name -ceq 'Hub' -and $entry.profile.test -and $entry.executable){$entry.executable}
+          })
+          if($LASTEXITCODE -or $artifacts.Count -ne 1){throw 'Expected one Hub ownership test executable'}
+          $dir=New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/verified-tests"
+          Copy-Item -LiteralPath $artifacts[0] -Destination "$dir/hub-removal-tests.exe"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: hub-removal-tests
+          path: ${{ runner.temp }}/verified-tests/hub-removal-tests.exe
+          retention-days: 7
       - name: Verify the public Hub feed and anonymous installer download
         run: cargo test --locked probe_release_endpoint -- --ignored --nocapture
       - run: cargo build --release --locked
@@ -197,6 +213,34 @@ jobs:
           path: dist/Hub-Preview-Setup-*-x64.exe
           if-no-files-found: error
 
+  registered-removal:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        fixtures:
+          - 'peek-nsis,find-nsis,disk-nsis'
+          - 'path-nsis,run-nsis,flow-nsis'
+          - 'flow-nsis' # repeat old detached cleanup in a separate clean Windows run
+          - 'clip-nsis,srez-nsis'
+          - 'peek-sdk,find-sdk,disk-sdk'
+          - 'run-sdk,clip-sdk,srez-sdk'
+          - 'flow-sdk,pack-sdk,clip-inno,flow-inno'
+          - 'path-sdk,shell-sdk'
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: hub-removal-tests, path: verified-tests }
+      - name: Prove actual registered uninstallers remove only their own installed products
+        shell: pwsh
+        env:
+          FIXTURES: ${{ matrix.fixtures }}
+        run: ./scripts/test-registered-removal.ps1 -Group $env:FIXTURES
+
   upgrade:
     needs: desktop
     runs-on: windows-latest
@@ -206,7 +250,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069]
+        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069, preview-0610, inno-0610]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -276,7 +320,7 @@ jobs:
           if-no-files-found: warn
 
   preview:
-    needs: [desktop, upgrade]
+    needs: [desktop, upgrade, registered-removal]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

@@ -261,10 +261,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 });
                                 match found.filter(|_| !busy).and_then(|(program, arguments)| {
                                     let app = app?;
-                                    let receipt = crate::versions::sdk_cleanup_receipt(app, &program, arguments);
-                                    let removal = crate::removal::Removal::new(app.executable.clone(), receipt);
-                                    Some(std::process::Command::new(program).args(arguments).spawn()
-                                        .map(|child| (child, removal)))
+                                    crate::versions::start_removal(app, &program, arguments)
                                 }) {
                                     _ if busy => {
                                         status = "Сначала закрой приложение, в том числе в трее"

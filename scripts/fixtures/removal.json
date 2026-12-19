@@ -1,0 +1,222 @@
+[
+  {
+    "case": "peek-nsis",
+    "repo": "path",
+    "tag": "v0.3.5",
+    "asset": "Peek-Preview-Setup-0.1.0-x64.exe",
+    "digest": "0c5257314b6b1232ab668d181dc83adf105684cf66aafce03feae0e72fb1b15c",
+    "component": "native.peek",
+    "arp": "native.Peek.Preview",
+    "version": "0.1.0",
+    "family": "nsis"
+  },
+  {
+    "case": "find-nsis",
+    "repo": "path",
+    "tag": "v0.3.5",
+    "asset": "Find-Preview-Setup-0.1.0-x64.exe",
+    "digest": "ca747ada18f1465f2e7bc3e8b9a20cfdf85ef0487f4f9c52ef7a22df8d2e6901",
+    "component": "native.find",
+    "arp": "native.Find.Preview",
+    "version": "0.1.0",
+    "family": "nsis"
+  },
+  {
+    "case": "disk-nsis",
+    "repo": "path",
+    "tag": "v0.3.5",
+    "asset": "Disk-Preview-Setup-0.1.0-x64.exe",
+    "digest": "0f75375efa308827229b2e7a589d9663d9f3e73c0776822e3cc021c535b4de07",
+    "component": "native.disk",
+    "arp": "native.Disk.Preview",
+    "version": "0.1.0",
+    "family": "nsis"
+  },
+  {
+    "case": "path-nsis",
+    "repo": "path",
+    "tag": "v0.3.5",
+    "asset": "Path-Preview-Setup-0.3.5-x64.exe",
+    "digest": "3324bc6c32e1ed01b64391b317d330071df7f018ea5172dc487206e01f08e9e4",
+    "component": "native.path",
+    "arp": "native.Path.Preview.Local",
+    "version": "0.3.5",
+    "family": "nsis"
+  },
+  {
+    "case": "run-nsis",
+    "repo": "run",
+    "tag": "v0.2.0",
+    "asset": "Run-Preview-Setup-0.2.0-x64.exe",
+    "digest": "f1175b841e39b190cdc14f0158a590db3af989a3b16ec1cdf8cc7917ecf9bcad",
+    "component": "native.run",
+    "arp": "native.Run.Preview",
+    "version": "0.2.0",
+    "family": "nsis"
+  },
+  {
+    "case": "flow-nsis",
+    "repo": "flow",
+    "tag": "v0.3.0",
+    "asset": "Flow-Preview-Setup-0.3.0-x64.exe",
+    "digest": "6705c34e9a945d13e179f87c5be1fd2a2373bf78ad3542db2147951afa5194c5",
+    "component": "native.flow",
+    "arp": "native.Flow.Preview",
+    "version": "0.3.0",
+    "family": "nsis"
+  },
+  {
+    "case": "clip-nsis",
+    "repo": "clip",
+    "tag": "v0.9.0",
+    "asset": "Clip-Preview-Setup-0.9.0-x64.exe",
+    "digest": "0e17b4e4f32586889966184384ec19163ca3b64cee514cab87f7520c60605379",
+    "component": "native.clip",
+    "arp": "native.Clip.Preview",
+    "version": "0.9.0",
+    "family": "nsis"
+  },
+  {
+    "case": "srez-nsis",
+    "repo": "srez",
+    "tag": "v0.1.16",
+    "asset": "Srez-Preview-Setup-0.1.16-x64.exe",
+    "digest": "0a843ed17d41797c6177e449371ba99a460e560ce60e55f8698ee74b651ede9e",
+    "component": "native.srez",
+    "arp": "native.Srez.Preview",
+    "version": "0.1.16",
+    "family": "nsis"
+  },
+  {
+    "case": "peek-sdk",
+    "repo": "path",
+    "tag": "light-v0.3.6",
+    "asset": "Peek-Preview-Setup-0.1.1-x64.exe",
+    "digest": "d35b6a3d3c2e26ce9936fdea87e94523013382f8639ede0bf2bcf4f78682156a",
+    "component": "native.peek",
+    "arp": "native.Peek.Preview",
+    "version": "0.1.1",
+    "family": "sdk"
+  },
+  {
+    "case": "find-sdk",
+    "repo": "path",
+    "tag": "light-v0.3.6",
+    "asset": "Find-Preview-Setup-0.1.1-x64.exe",
+    "digest": "833b4f47820666200fd21941345a73dc6b52eb10df1a4c87786018669967ba6a",
+    "component": "native.find",
+    "arp": "native.Find.Preview",
+    "version": "0.1.1",
+    "family": "sdk"
+  },
+  {
+    "case": "disk-sdk",
+    "repo": "path",
+    "tag": "light-v0.3.6",
+    "asset": "Disk-Preview-Setup-0.1.1-x64.exe",
+    "digest": "de3fa63f43f05ada82c4a110adc230e71adfffcb9c232efdd0c42732ce64bf38",
+    "component": "native.disk",
+    "arp": "native.Disk.Preview",
+    "version": "0.1.1",
+    "family": "sdk"
+  },
+  {
+    "case": "run-sdk",
+    "repo": "run",
+    "tag": "v0.2.2",
+    "asset": "Run-Preview-Setup-0.2.2-x64.exe",
+    "digest": "6412a5b3210c00f9046cfc91754559aa6a344f5c9182357fa7a588e05611d038",
+    "component": "native.run",
+    "arp": "native.Run.Preview",
+    "version": "0.2.2",
+    "family": "sdk"
+  },
+  {
+    "case": "clip-sdk",
+    "repo": "clip",
+    "tag": "v0.9.7",
+    "asset": "Clip-Preview-Setup-0.9.7-x64.exe",
+    "digest": "b133ce508b1912244e7c0c69625ae7b4a63dbfefe08697d6e4f962b5f9885da0",
+    "component": "native.clip",
+    "arp": "native.Clip.Preview",
+    "version": "0.9.7",
+    "family": "sdk"
+  },
+  {
+    "case": "srez-sdk",
+    "repo": "srez",
+    "tag": "v0.1.23",
+    "asset": "Srez-Preview-Setup-0.1.23-x64.exe",
+    "digest": "67b0a9a843e95441d2d08dc241cb000167cabfc625fee3a1023ea672ecb2daf4",
+    "component": "native.srez",
+    "arp": "native.Srez.Preview",
+    "version": "0.1.23",
+    "family": "sdk"
+  },
+  {
+    "case": "flow-sdk",
+    "repo": "flow",
+    "tag": "v0.3.6",
+    "asset": "Flow-Preview-Setup-0.3.6-x64.exe",
+    "digest": "134ba8ab8eea33ee4747049969de4ecf56e5050aeed5ca406da7802f56a37bfa",
+    "component": "native.flow",
+    "arp": "native.Flow.Preview",
+    "version": "0.3.6",
+    "family": "sdk"
+  },
+  {
+    "case": "pack-sdk",
+    "repo": "pack",
+    "tag": "v0.3.4",
+    "asset": "Pack-Preview-Setup-0.3.4-x64.exe",
+    "digest": "d83aa632864b503f84b52d7180ed5d9b5c93e38bf77ad87d3d1532074d1ecee7",
+    "component": "native.pack",
+    "arp": "native.Pack.Preview",
+    "version": "0.3.4",
+    "family": "sdk"
+  },
+  {
+    "case": "path-sdk",
+    "repo": "path",
+    "tag": "v0.3.73",
+    "asset": "Path-Rebuilt-Preview-Setup-0.3.73.exe",
+    "digest": "7d43118df2eee814a4b2ec330c0e2e70a16efa4e64d85fd4f74e8629e08702cd",
+    "component": "native.path",
+    "arp": "native.Path.Rebuilt.Preview",
+    "version": "0.3.73",
+    "family": "sdk"
+  },
+  {
+    "case": "shell-sdk",
+    "repo": "shell",
+    "tag": "v0.1.2",
+    "asset": "ShellSetup-0.1.2-x64.exe",
+    "digest": "6a051008861aea057ac462405972177c6a20c005dada747bd500ba88d009e317",
+    "component": "native.shell",
+    "arp": "native.Shell",
+    "version": "0.1.2",
+    "family": "sdk"
+  },
+  {
+    "case": "clip-inno",
+    "repo": "clip",
+    "tag": "v0.9.7",
+    "asset": "Clip-Setup-0.9.7.exe",
+    "digest": "c7c05d7abf6138c220a786d67822069cd65d3b3eefcd95efa800e920252a4a61",
+    "component": "native.clip",
+    "arp": "Buffer.Clipboard",
+    "version": "0.9.7",
+    "family": "inno"
+  },
+  {
+    "case": "flow-inno",
+    "repo": "flow",
+    "tag": "v0.3.6",
+    "asset": "Flow-Setup-0.3.6-x64.exe",
+    "digest": "3044339d26e78a452ce14ec675bebaa6a3f790c71bd4473d667b39232ae05adc",
+    "component": "native.flow",
+    "arp": "native.Flow",
+    "version": "0.3.6",
+    "family": "inno"
+  }
+]
