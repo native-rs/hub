@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
+  NATIVE_SETUP_REV: b1532938936ddcc22d60232abbe20f5afa57fca1
 jobs:
   desktop:
     outputs:
@@ -27,6 +27,16 @@ jobs:
           $desktop = cargo tree --locked -e normal
           if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
       - run: cargo test --locked
+      - name: Real Run uninstall cleanup and explicit reinstall (hosted runner only)
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/native-rs/run/releases/download/v0.2.1/Run-Preview-Setup-0.2.1-x64.exe'
+          $package = Join-Path $env:RUNNER_TEMP 'hub-qa-run-0.2.1.exe'
+          Invoke-WebRequest -Uri $uri -OutFile $package
+          if ((Get-FileHash $package -Algorithm SHA256).Hash -ne '5ec47343a6de262a6fa92d21bd74bac061063fe49ac1d8e8d981366d6eaded81') { throw 'Unexpected Run fixture' }
+          cargo test --locked real_run_sdk_cleanup_then_explicit_reinstall -- --ignored --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify the public Hub feed and anonymous installer download
         run: cargo test --locked probe_release_endpoint -- --ignored --nocapture
       - run: cargo build --release --locked
@@ -194,14 +204,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, preview-065, inno-065]
+        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v6
         with:
-          name: ${{ matrix.baseline == 'inno-065' && 'native-hub-setup' || 'preview-setup' }}
+          name: ${{ startsWith(matrix.baseline, 'inno-') && 'native-hub-setup' || 'preview-setup' }}
           path: candidate
       - name: Direct upgrade from the historical installer
         shell: pwsh

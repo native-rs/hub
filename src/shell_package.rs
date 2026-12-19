@@ -26,7 +26,7 @@ pub(super) fn matches(file: &std::fs::File, version: &str, installed: bool) -> b
     })
 }
 
-fn read_manifest(mut f: &std::fs::File, installed: bool) -> Option<serde_json::Value> {
+pub(super) fn read_manifest(mut f: &std::fs::File, installed: bool) -> Option<serde_json::Value> {
     let end = f.seek(SeekFrom::End(-52)).ok()?;
     let mut footer = [0; 52];
     f.read_exact(&mut footer).ok()?;

@@ -19,6 +19,8 @@ mod packages;
 #[cfg(any(windows, test))]
 mod releases;
 #[cfg(any(windows, test))]
+mod removal;
+#[cfg(any(windows, test))]
 mod shell_package;
 #[cfg(windows)]
 mod tray;

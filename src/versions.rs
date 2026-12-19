@@ -176,6 +176,49 @@ pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [
     inno.is_file()
         .then_some((inno, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]))
 }
+/// Only a native-setup receipt for this installed app needs the deferred file-cleanup wait.
+pub(crate) fn sdk_cleanup_receipt(
+    app: &Installation,
+    program: &Path,
+    args: &[&str],
+) -> Option<PathBuf> {
+    if args != ["/silent"] || program.file_name()? != "Uninstall.exe" {
+        return None;
+    }
+    let folder = program.parent()?;
+    let relative = app.executable.strip_prefix(folder).ok()?;
+    let receipt = std::fs::File::open(program).ok()?;
+    let manifest = crate::shell_package::read_manifest(&receipt, true)?;
+    let relative_matches = |s: &str| Path::new(s) == relative;
+    if manifest["id"].as_str()? != app.id
+        || !relative_matches(manifest["exe"].as_str()?)
+        || !manifest["files"]
+            .as_array()?
+            .iter()
+            .filter_map(|s| s.as_str())
+            .any(relative_matches)
+    {
+        return None;
+    }
+    let native_arp = manifest["arp"].as_str()?;
+    let version = manifest["version"].as_str()?;
+    for id in keys(&app.id) {
+        let arp = if *id == "native.Path.Preview.Local" {
+            id.to_string()
+        } else {
+            format!("{id}_is1")
+        };
+        if arp == native_arp
+            && installed_version(&app.executable, id).as_deref() == Some(version)
+            && read(&uninstall_key(id), "QuietUninstallString")?
+                .eq_ignore_ascii_case(&format!("\"{}\" /silent", program.display()))
+        {
+            return Some(program.to_owned());
+        }
+    }
+    None
+}
+
 fn pack_registered() -> bool {
     keys("native.pack").iter().any(|id| read(&uninstall_key(id), "InstallLocation").is_some())
 }
@@ -375,3 +418,7 @@ mod tests {
         assert!(installed_version(&std::env::temp_dir().join("Hub.exe"), "native.Hub").is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "tests/real_run_removal.rs"]
+mod real_run_removal;

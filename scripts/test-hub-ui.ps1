@@ -75,8 +75,19 @@ $link=@(Get-ChildItem -LiteralPath $start -Filter 'Hub.lnk' -File -Recurse)
 if ($link.Count -ne 1 -or $shell.CreateShortcut($link[0].FullName).TargetPath -ne $exe) {
     throw 'Installed Hub Start menu shortcut mismatch.'
 }
-function Open-Hub {
-    Start-Process -FilePath $link[0].FullName
+function Open-Hub([string]$PendingProxy='') {
+    if (!$PendingProxy) {
+        Start-Process -FilePath $link[0].FullName
+    } else {
+        # Per-process only. Use the same hash-checked installed executable; never
+        # change the system proxy, the endpoints the program trusts, or TLS.
+        $launch=[Diagnostics.ProcessStartInfo]::new($exe)
+        $launch.UseShellExecute=$false
+        $launch.Environment['HTTPS_PROXY']=$PendingProxy
+        $launch.Environment.Remove('NO_PROXY') | Out-Null
+        $started=[Diagnostics.Process]::Start($launch)
+        $started.Dispose()
+    }
     $end=[DateTime]::UtcNow.AddSeconds(35)
     do {
         Start-Sleep -Milliseconds 400
@@ -141,8 +152,65 @@ function Wait-Settled {
 }
 $rect=[Drawing.Rectangle]::new(596,383,35,40)
 $rows=[Drawing.Rectangle]::new(237,201,550,56)
+# Hold only the test child's first connection on loopback. We do not forward,
+# parse, or answer it. The regular checks below still use the real GitHub feed.
+function Check-BusyRing([bool]$Animated) {
+    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $peer=$null; $app=$null
+    try {
+        $listener.Start()
+        $accept=$listener.AcceptTcpClientAsync()
+        Motion $Animated
+        $app=Open-Hub "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
+        $hwnd=$app.MainWindowHandle
+        [void][SpinnerUi]::ShowWindow($hwnd,3)
+        Focus-Hub
+        [void][SpinnerUi]::SetCursorPos(5,5)
+        $shell.SendKeys('^4'); Start-Sleep -Milliseconds 350
+        $shell.SendKeys('{F5}')
+        $a=Watch-Ring
+        try {
+            if (!$accept.Wait(3000)) {throw 'Hub did not reach the pending-check fixture.'}
+            $peer=$accept.GetAwaiter().GetResult()
+            $name=if ($Animated) {'01-first.png'} else {'05-reduced-motion.png'}
+            $a.Save((Join-Path $out $name),[Drawing.Imaging.ImageFormat]::Png)
+            $fingerprint=Ck-Region $a $rect
+            $changed=$false
+            # Compare the ring only, not the mouse/background; keep the exact
+            # same checks for both Windows motion preferences.
+            for ($frame=1; $frame -le 3; $frame++) {
+                Start-Sleep -Milliseconds 90
+                $b=Frame
+                try {
+                    if (!(Is-Ring $b)) {throw 'The ring disappeared while the fixture was still holding the request.'}
+                    if ((Ck-Region $b $rect) -ne $fingerprint) {
+                        if (!$Animated) {
+                            $b.Save((Join-Path $out '05b-motion-violation.png'),[Drawing.Imaging.ImageFormat]::Png)
+                            throw 'The indicator changed while Windows animation effects were off.'
+                        }
+                        if (!$changed) {$b.Save((Join-Path $out '02-rotated.png'),[Drawing.Imaging.ImageFormat]::Png)}
+                        $changed=$true
+                    }
+                    if (!$Animated -and $frame -eq 3) {
+                        $b.Save((Join-Path $out '05b-reduced-motion-last.png'),[Drawing.Imaging.ImageFormat]::Png)
+                    }
+                } finally { $b.Dispose() }
+            }
+            if ($Animated -and !$changed) {throw 'No visible rotation across four busy frames.'}
+        } finally { $a.Dispose() }
+    } finally {
+        if ($peer) {$peer.Dispose()}
+        $listener.Stop()
+        if ($app -and !$app.HasExited -and (!$app.CloseMainWindow() -or !$app.WaitForExit(15000))) {
+            throw 'The motion fixture Hub did not close.'
+        }
+    }
+}
+
 $app=$null
 try {
+    Check-BusyRing $true
+    Check-BusyRing $false
     Motion $true
     $app=Open-Hub; $hwnd=$app.MainWindowHandle
     [void][SpinnerUi]::ShowWindow($hwnd,3)
@@ -150,16 +218,6 @@ try {
     [void][SpinnerUi]::SetCursorPos(5,5)
     $shell.SendKeys('^4'); Start-Sleep -Milliseconds 350
     $shell.SendKeys('{F5}')
-    $a=Watch-Ring
-    try {
-        $a.Save((Join-Path $out '01-first.png'),[Drawing.Imaging.ImageFormat]::Png)
-        Start-Sleep -Milliseconds 285
-        $b=Frame
-        try {
-            $b.Save((Join-Path $out '02-rotated.png'),[Drawing.Imaging.ImageFormat]::Png)
-            if (!(Is-Ring $b) -or (Ck-Region $a $rect) -eq (Ck-Region $b $rect)) {throw 'No visible rotation across two busy frames.'}
-        } finally { $b.Dispose() }
-    } finally { $a.Dispose() }
     $settled=Wait-Settled
     try {
         $settled.Save((Join-Path $out '03-finished.png'),[Drawing.Imaging.ImageFormat]::Png)
@@ -173,43 +231,6 @@ try {
         } finally { $again.Dispose() }
     } finally { $settled.Dispose() }
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) {throw 'Hub did not close.'}
-    Motion $false
-    $static=$false
-    for ($attempt=1; $attempt -le 3 -and !$static; $attempt++) {
-        $app=Open-Hub; $hwnd=$app.MainWindowHandle
-        [void][SpinnerUi]::ShowWindow($hwnd,3)
-        Focus-Hub
-        $shell.SendKeys('^4'); Start-Sleep -Milliseconds 350
-        $shell.SendKeys('{F5}')
-        $a=Watch-Ring
-        try {
-            $a.Save((Join-Path $out '05-reduced-motion.png'),[Drawing.Imaging.ImageFormat]::Png)
-            $fingerprint=Ck-Region $a $rect
-            $static=$true
-            for ($frame=1; $frame -le 3; $frame++) {
-                Start-Sleep -Milliseconds 42
-                $b=Frame
-                try {
-                    if (!(Is-Ring $b)) {
-                        $b.Save((Join-Path $out "05a-completed-attempt-$attempt.png"),[Drawing.Imaging.ImageFormat]::Png)
-                        Write-Host "F5 completed after $($frame-1) extra busy frames; not evidence of motion."
-                        $static=$false
-                        break
-                    }
-                    if ((Ck-Region $b $rect) -ne $fingerprint) {
-                        $b.Save((Join-Path $out '05b-motion-violation.png'),[Drawing.Imaging.ImageFormat]::Png)
-                        throw 'The indicator changed between two busy frames with Windows animation effects off.'
-                    }
-                    if ($frame -eq 3) {
-                        $b.Save((Join-Path $out '05b-reduced-motion-last.png'),[Drawing.Imaging.ImageFormat]::Png)
-                        Write-Host 'Four successive busy frames, 42 ms apart, have the same indicator pixels.'
-                    }
-                } finally { $b.Dispose() }
-            }
-        } finally { $a.Dispose() }
-        if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) {throw 'Hub did not close.'}
-    }
-    if (!$static) {throw 'Could not observe four busy frames before the fast release check finished; reduced motion is unverified.'}
     'Windows F5: first-check ring animates and disappears; repeat preserves rendered update row; Windows animations off makes the ring static.'
 } finally {
     if ($app -and !$app.HasExited) { [void]$app.CloseMainWindow(); $null=$app.WaitForExit(15000) }

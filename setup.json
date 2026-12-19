@@ -9,5 +9,5 @@
   "display": "Hub Preview",
   "register": ["--native-register"],
   "unregister": ["--native-remove-startup"],
-  "obsolete": ["WebView2Loader.dll"]
+  "obsolete": []
 }

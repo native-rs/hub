@@ -3,7 +3,7 @@
 # Run each baseline in a separate disposable Windows job, never on a user's machine.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('nsis-060','nsis-061','preview-065','inno-065')][string]$Baseline,
+    [Parameter(Mandatory)][ValidateSet('nsis-060','nsis-061','nsis-062','nsis-063','preview-064','preview-065','inno-065','preview-066','inno-066','preview-067','inno-067','preview-068','inno-068')][string]$Baseline,
     [Parameter(Mandatory)][string]$CandidateDir,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$HubSha256
 )
@@ -12,16 +12,25 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -
     throw 'Only run on a disposable GitHub-hosted Windows runner'
 }
 $cases = @{
-    'nsis-060'    = @('0.6.0', 'ef471e307c0a4f7d14b7317317200c279f452d399e32605ef80fc8a42baf6150')
-    'nsis-061'    = @('0.6.1', 'dbd5369b272ee561bc5a4e1b72ad83bb06e7fce18b9b5a7f8cd82b1a358bc603')
+    'nsis-060' = @('0.6.0', 'ef471e307c0a4f7d14b7317317200c279f452d399e32605ef80fc8a42baf6150')
+    'nsis-061' = @('0.6.1', 'dbd5369b272ee561bc5a4e1b72ad83bb06e7fce18b9b5a7f8cd82b1a358bc603')
+    'nsis-062' = @('0.6.2', 'e58733a896f34450a8cd6db53d5c655388a6501cc41b8f328eb9fd2c4ecc2b04')
+    'nsis-063' = @('0.6.3', '0ebc0747f216b53e9fc8107b62cd407c7030b583a27603941ad35d3e6c697b4d')
+    'preview-064' = @('0.6.4', '98cf7dfed6a5b24154105e075b60af413ac93eede0caf7038498459207977179')
     'preview-065' = @('0.6.5', '3d0be3b3b95d5edb8ca2fc607866833c2815724c113f3647c0fd9303fb16083f')
-    'inno-065'    = @('0.6.5', '570b81608abb82ee1a2accb4f940265308c4f7d33a72cf55f907c157a4dc4ed8')
+    'inno-065' = @('0.6.5', '570b81608abb82ee1a2accb4f940265308c4f7d33a72cf55f907c157a4dc4ed8')
+    'preview-066' = @('0.6.6', '198ba305d25daac4f5e9b673953863c84b9353cf3e94f18aaf109309cbeae8fb')
+    'inno-066' = @('0.6.6', '724dbd79bd7193f303a736bdc39dfbcebe6315f84eb3a400d9c6da19b481a169')
+    'preview-067' = @('0.6.7', '6fad51c4d6956f5c1524beb84625ea1ae7104f5bdf43374db3ac105b21fab438')
+    'inno-067' = @('0.6.7', 'd10f45b73d07132644027bb30460f8efb5560109cc182c38ece39c5905c730cd')
+    'preview-068' = @('0.6.8', '0344b6f6680491925fb9633f235b7fc8a01bf6d2cd84e4e3026820afd9ef8c1b')
+    'inno-068' = @('0.6.8', 'bdc86681c65cad06e4aa63e10079724d6a1c5b349a7bd06a7a3696a40c8902d2')
 }
 $old, $digest = $cases[$Baseline]
 $new = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
 if ([version]$new -le [version]$old) { throw "Expected upgrade, not reinstall: $old -> $new" }
 
-$inno = $Baseline -eq 'inno-065'
+$inno = $Baseline -like 'inno-*'
 $family = if ($inno) { 'Hub' } else { 'Hub Preview' }
 $prefix = if ($inno) { 'Hub-Setup' } else { 'Hub-Preview-Setup' }
 $arp = if ($inno) { 'native.Hub_is1' } else { 'native.Hub.Preview_is1' }
@@ -102,8 +111,55 @@ function Assert-UserState {
     }
 }
 
+function Snapshot-Hub {
+    $oldDir=Split-Path $exe
+    $all=[ordered]@{}
+    foreach($f in (Get-ChildItem -LiteralPath $oldDir -Recurse -File -Force|Sort-Object FullName)){
+        $all[[IO.Path]::GetRelativePath($oldDir,$f.FullName)]=(Get-FileHash -LiteralPath $f.FullName).Hash
+    }
+    $values=[ordered]@{};$key=Get-Item -LiteralPath "$uninstall\$arp"
+    foreach($name in ($key.GetValueNames()|Sort-Object)){ $values[$name]=@($key.GetValueKind($name).ToString(),$key.GetValue($name)) }
+    [ordered]@{files=$all;arp=$values;lnk=(Get-FileHash $before.Link).Hash;profile=(Get-FileHash $prefs).Hash;marker=(Get-FileHash $marker).Hash}|ConvertTo-Json -Depth 6 -Compress
+}
+function Reject-Upgrade {
+    $p=Start-Process $newSetup -ArgumentList $flags -PassThru
+    try{$null=$p.Handle;if(!$p.WaitForExit(90000) -or $p.ExitCode -ne 1){throw 'Expected definite refusal with exit 1'}}finally{$p.Dispose()}
+}
+function Read-HistoricalCache([string]$Path) {
+    if(Test-Path -LiteralPath $Path -PathType Container){Get-ChildItem -LiteralPath $Path -File -Recurse|Sort-Object FullName|Get-FileHash|ForEach-Object {"$($_.Path):$($_.Hash)"}}
+}
+# Keep old bundled tools and any user-owned files with legacy-looking names. Do not execute them.
+if ($Baseline -like 'nsis-*') {
+    $oldDir=Split-Path $exe
+    $unowned=Join-Path $oldDir 'WebView2Loader.dll'
+    if(Test-Path $unowned){throw 'Unexpected baseline file'}
+    [IO.File]::WriteAllText($unowned,'foreign user-owned fixture')
+    $cache=Join-Path $oldDir 'packages'
+    $cacheExisted=Test-Path -LiteralPath $cache -PathType Container
+    $oldCache=@(Read-HistoricalCache $cache)
+    $expectedCount=if($Baseline -eq 'nsis-063'){0}else{9}
+    if($oldCache.Count -ne $expectedCount){throw 'Unexpected original cache'}
+    $exact=Snapshot-Hub
+    $hold=[IO.File]::Open((Join-Path $oldDir 'Uninstall.exe'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{Reject-Upgrade}finally{$hold.Dispose()}
+    if((Snapshot-Hub) -cne $exact){throw 'Locked original changed'}
+    $notice=Join-Path $oldDir 'gpui-apache.txt'
+    $origin=[IO.File]::ReadAllBytes($notice)
+    try {
+        [IO.File]::AppendAllText($notice,'modified fixture')
+        $changed=Snapshot-Hub;Reject-Upgrade
+        if((Snapshot-Hub) -cne $changed){throw 'Modified original changed after refusal'}
+    } finally { [IO.File]::WriteAllBytes($notice,$origin) }
+    if ((Snapshot-Hub) -cne $exact){throw 'Could not restore isolated original exactly'}
+}
+
 # The initial client is closed; there is no intermediate installer or uninstallation.
 Invoke-Installer $newSetup $flags
+if($Baseline -like 'nsis-*'){
+    $retained=@(Read-HistoricalCache $cache)
+    if((Test-Path -LiteralPath $cache -PathType Container) -ne $cacheExisted){throw 'Historical cache folder changed'}
+    if (($oldCache -join "`n") -cne ($retained -join "`n") -or [IO.File]::ReadAllText($unowned) -cne 'foreign user-owned fixture'){throw 'Legacy cache or unowned file changed'}
+}
 $after = Assert-Installation $new
 if ($after.Program -ne $exe -or $after.Link -ne $before.Link) { throw 'Path or Start menu link changed' }
 if ((Get-FileHash $exe).Hash -ne $HubSha256) { throw 'Registry advanced but the installed binary differs from this build' }
