@@ -18,7 +18,10 @@ const INNO: &[&str] = &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
 
 fn cmd_is(text: &str, program: &Path, suffix: &str) -> bool {
     program.to_str().is_some_and(|s| {
-        !s.contains(['"', '\0']) && text.eq_ignore_ascii_case(&format!("\"{s}\"{suffix}"))
+        !s.contains(['"', '\0'])
+            && (text.eq_ignore_ascii_case(&format!("\"{s}\"{suffix}"))
+                || (!s.chars().any(char::is_whitespace)
+                    && text.eq_ignore_ascii_case(&format!("{s}{suffix}"))))
     })
 }
 
@@ -169,6 +172,17 @@ mod tests {
             Some(Family::Inno)
         );
         assert_eq!(family(&ino, &i, None, false), Some(Family::Inno));
+        let plain = Path::new(r"C:\Apps\Flow\unins000.exe");
+        assert!(cmd_is(
+            r"C:\Apps\Flow\unins000.exe /SILENT",
+            plain,
+            " /SILENT"
+        ));
+        assert!(!cmd_is(
+            &format!("{} /SILENT", ino.display()),
+            &ino,
+            " /SILENT"
+        ));
         assert_eq!(family(&ns, &i, None, true), None);
         assert_eq!(family(&ino, &n, None, false), None);
         assert_eq!(family(&ns, &n, None, false), None);
