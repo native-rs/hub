@@ -59,62 +59,18 @@ jobs:
           cargo test --locked hub_setup_version -- --ignored
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Set-Content -Path "$dir\user.txt" -Value keep
+          # Deterministic isolated screenshot fixture. Never alter a pre-existing user profile.
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Expected isolated Windows QA'}
+          $prefs = Join-Path $env:LOCALAPPDATA 'native/native.hub/catalog.json'
+          if (Test-Path $prefs) {throw 'Expected a fresh Hub profile before the initial launch'}
+          [void](New-Item -ItemType Directory -Force (Split-Path $prefs))
+          [IO.File]::WriteAllText($prefs,'{"automatic":false,"alphabetical":false,"list":true,"theme":"light"}')
           $app = Start-Process "$dir\Hub.exe" -PassThru
           try {
             Start-Sleep 8
             $app.Refresh()
             if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle -or $app.MainWindowTitle -ne 'native. / Hub') {throw 'no application window'}
-            Add-Type -AssemblyName System.Drawing
-            Add-Type -AssemblyName System.Windows.Forms
-            $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $im = New-Object Drawing.Bitmap($rect.Width,$rect.Height)
-            $g = [Drawing.Graphics]::FromImage($im)
-            $g.CopyFromScreen(0,0,0,0,$rect.Size)
-            $im.Save("$pwd/desktop.png",[Drawing.Imaging.ImageFormat]::Png)
-            Add-Type -TypeDefinition @'
-            using System;
-            using System.Runtime.InteropServices;
-            [StructLayout(LayoutKind.Sequential)] public struct Point {public int X; public int Y;}
-            [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left; public int Top; public int Right; public int Bottom;}
-            public static class HubInput {
-              [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref Point p);
-              [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-              [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect r);
-              [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr info);
-            }
-          '@
-            function Invoke-HubClick([int]$x, [int]$y) {
-              $point = New-Object Point
-              $point.X = $x
-              $point.Y = $y
-              [void][HubInput]::ClientToScreen($app.MainWindowHandle,[ref]$point)
-              [void][HubInput]::SetCursorPos($point.X,$point.Y)
-              Start-Sleep -Milliseconds 150
-              [HubInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-              [HubInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-              Start-Sleep -Milliseconds 450
-            }
-            function Save-HubView([string]$name) {
-              Start-Sleep -Milliseconds 400
-              $g.CopyFromScreen(0,0,0,0,$rect.Size)
-              $im.Save("$pwd/$name.png",[Drawing.Imaging.ImageFormat]::Png)
-            }
-            $shell = New-Object -ComObject WScript.Shell
-            [void]$shell.AppActivate($app.Id)
-            Invoke-HubClick 500 150
-            $shell.SendKeys('{ENTER}')
-            Save-HubView 'details'
-            $shell.SendKeys('{ESC}')
-            Start-Sleep -Milliseconds 450
-            Save-HubView 'restored'
-            $shell.SendKeys('^4')
-            Save-HubView 'updates'
-            $client = New-Object Rect
-            [void][HubInput]::GetClientRect($app.MainWindowHandle,[ref]$client)
-            Invoke-HubClick 100 ($client.Bottom - 60)
-            Save-HubView 'settings'
-            $g.Dispose()
-            $im.Dispose()
+            & "$PWD/scripts/qa-installed-pages.ps1" -app $app
           } finally {
             if (!$app.HasExited) { [void]$app.CloseMainWindow(); if (!$app.WaitForExit(6000)) { $app.Kill() } }
           }
@@ -133,6 +89,7 @@ jobs:
           name: native-hub-window
           path: |
             desktop.png
+            filtered.png
             details.png
             updates.png
             restored.png
@@ -197,6 +154,21 @@ jobs:
           path: dist/Hub-Preview-Setup-*-x64.exe
           if-no-files-found: error
 
+  installed-pages:
+    needs: desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: native-hub-window, path: screens }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/verify-installed-pages.py screens
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: native-hub-page-semantics, path: screens/ }
   upgrade:
     needs: desktop
     runs-on: windows-latest
@@ -276,7 +248,7 @@ jobs:
           if-no-files-found: warn
 
   preview:
-    needs: [desktop, upgrade]
+    needs: [desktop, upgrade, installed-pages]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
