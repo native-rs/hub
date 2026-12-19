@@ -131,6 +131,10 @@ fn registered(app: &Installation) -> Option<Registered> {
     } else {
         parent
     };
+    // Extension manifests construct their local paths using Rust Path::join, which can retain
+    // mixed separators. Windows registration writes native separators. Use one spelling of
+    // this already validated local folder before composing the two permitted filenames.
+    let folder = PathBuf::from(folder.to_str()?.replace('/', "\\"));
     let legacy_hash = known_nsis(id, &version);
     for name in ["Uninstall.exe", "unins000.exe"] {
         let path = folder.join(name);
@@ -158,7 +162,7 @@ fn registered(app: &Installation) -> Option<Registered> {
                     || !app
                         .executable
                         .to_str()
-                        .is_some_and(|p| p.eq_ignore_ascii_case(&icon))
+                        .is_some_and(|p| p.replace('/', "\\").eq_ignore_ascii_case(&icon))
                 {
                     return None;
                 }

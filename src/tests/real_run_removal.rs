@@ -104,10 +104,7 @@ struct UninstallFixture {
     family: String,
 }
 
-fn wait_for_exit(
-    mut child: std::process::Child,
-    name: &str,
-) -> std::process::ExitStatus {
+fn wait_for_exit(mut child: std::process::Child, name: &str) -> std::process::ExitStatus {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if let Some(result) = child.try_wait().unwrap() {
@@ -128,8 +125,14 @@ fn real_published_component_removal() {
     use crate::packages::check_file;
     use std::{fs, path::PathBuf};
     assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
-    assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(), Ok("github-hosted"));
-    assert_eq!(std::env::var("GITHUB_REPOSITORY").as_deref(), Ok("native-rs/hub"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("github-hosted")
+    );
+    assert_eq!(
+        std::env::var("GITHUB_REPOSITORY").as_deref(),
+        Ok("native-rs/hub")
+    );
     let case = std::env::var("HUB_REMOVAL_FIXTURE").unwrap();
     let fixtures: Vec<UninstallFixture> =
         serde_json::from_str(include_str!("../../scripts/fixtures/removal.json")).unwrap();
@@ -140,7 +143,11 @@ fn real_published_component_removal() {
     let c = Catalog::current().unwrap();
     let key = super::uninstall_key(&fixture.arp);
     assert!(c.find(&fixture.component).is_none());
-    assert!(super::read_optional(&key, "UninstallString").unwrap().is_none());
+    assert!(
+        super::read_optional(&key, "UninstallString")
+            .unwrap()
+            .is_none()
+    );
 
     let (install_args, remover, remove_args): (&[&str], &str, &[&str]) =
         match fixture.family.as_str() {
@@ -156,10 +163,20 @@ fn real_published_component_removal() {
     let installed = Command::new(&setup).args(install_args).spawn().unwrap();
     drop(valid);
     assert!(wait_for_exit(installed, &fixture.asset).success());
-    let app = c.find(&fixture.component).expect("Catalog did not see official fixture");
-    assert_eq!(super::version(&app).as_deref(), Some(fixture.version.as_str()));
-    let location = PathBuf::from(super::read_optional(&key, "InstallLocation").unwrap().unwrap());
-    let state_dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("native/components");
+    let app = c
+        .find(&fixture.component)
+        .expect("Catalog did not see official fixture");
+    assert_eq!(
+        super::version(&app).as_deref(),
+        Some(fixture.version.as_str())
+    );
+    let location = PathBuf::from(
+        super::read_optional(&key, "InstallLocation")
+            .unwrap()
+            .unwrap(),
+    );
+    let state_dir =
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("native/components");
     fs::create_dir_all(&state_dir).unwrap();
     let foreign = state_dir.join("native.note.off");
     let had_foreign = foreign.is_file();
@@ -173,9 +190,11 @@ fn real_published_component_removal() {
     fs::write(&note, b"preserve ordinary user data").unwrap();
 
     let (program, args) = uninstaller(&app).unwrap_or_else(|| {
-        panic!("no verified remover for {case}: {:?} / {:?}",
+        panic!(
+            "no verified remover for {case}: {:?} / {:?}",
             super::read_optional(&key, "UninstallString"),
-            super::read_optional(&key, "QuietUninstallString"))
+            super::read_optional(&key, "QuietUninstallString")
+        )
     });
     assert_eq!(program, location.join(remover));
     assert_eq!(args, remove_args);
@@ -193,7 +212,11 @@ fn real_published_component_removal() {
             other => panic!("unexpected removal state: {other:?}"),
         }
     }
-    assert!(super::read_optional(&key, "UninstallString").unwrap().is_none());
+    assert!(
+        super::read_optional(&key, "UninstallString")
+            .unwrap()
+            .is_none()
+    );
     assert!(!app.executable.exists());
     assert_eq!(fs::read(note).unwrap(), b"preserve ordinary user data");
     assert_eq!(fs::read(foreign).unwrap(), foreign_before);
