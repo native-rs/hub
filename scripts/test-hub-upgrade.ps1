@@ -3,7 +3,7 @@
 # Run each baseline in a separate disposable Windows job, never on a user's machine.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('nsis-060','nsis-061','preview-065','inno-065')][string]$Baseline,
+    [Parameter(Mandatory)][ValidateSet('nsis-060','nsis-061','preview-065','inno-065','preview-068','inno-068')][string]$Baseline,
     [Parameter(Mandatory)][string]$CandidateDir,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$HubSha256
 )
@@ -15,13 +15,15 @@ $cases = @{
     'nsis-060'    = @('0.6.0', 'ef471e307c0a4f7d14b7317317200c279f452d399e32605ef80fc8a42baf6150')
     'nsis-061'    = @('0.6.1', 'dbd5369b272ee561bc5a4e1b72ad83bb06e7fce18b9b5a7f8cd82b1a358bc603')
     'preview-065' = @('0.6.5', '3d0be3b3b95d5edb8ca2fc607866833c2815724c113f3647c0fd9303fb16083f')
+    'preview-068' = @('0.6.8', '0344b6f6680491925fb9633f235b7fc8a01bf6d2cd84e4e3026820afd9ef8c1b')
+    'inno-068'    = @('0.6.8', 'bdc86681c65cad06e4aa63e10079724d6a1c5b349a7bd06a7a3696a40c8902d2')
     'inno-065'    = @('0.6.5', '570b81608abb82ee1a2accb4f940265308c4f7d33a72cf55f907c157a4dc4ed8')
 }
 $old, $digest = $cases[$Baseline]
 $new = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
 if ([version]$new -le [version]$old) { throw "Expected upgrade, not reinstall: $old -> $new" }
 
-$inno = $Baseline -eq 'inno-065'
+$inno = $Baseline -like 'inno-*'
 $family = if ($inno) { 'Hub' } else { 'Hub Preview' }
 $prefix = if ($inno) { 'Hub-Setup' } else { 'Hub-Preview-Setup' }
 $arp = if ($inno) { 'native.Hub_is1' } else { 'native.Hub.Preview_is1' }

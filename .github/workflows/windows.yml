@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
+  NATIVE_SETUP_REV: e35bcb816ac96abe8dcdbe488a73974c11974236
 jobs:
   desktop:
     outputs:
@@ -204,14 +204,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, preview-065, inno-065]
+        baseline: [nsis-060, nsis-061, preview-065, inno-065, preview-068, inno-068]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v6
         with:
-          name: ${{ matrix.baseline == 'inno-065' && 'native-hub-setup' || 'preview-setup' }}
+          name: ${{ startsWith(matrix.baseline, 'inno-') && 'native-hub-setup' || 'preview-setup' }}
           path: candidate
       - name: Direct upgrade from the historical installer
         shell: pwsh
