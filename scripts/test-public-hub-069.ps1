@@ -93,9 +93,7 @@ do {
  if($LASTEXITCODE){throw 'System OCR unavailable; do not click'}
  $words=@($json|ConvertFrom-Json);$words|ConvertTo-Json -Depth 3|Set-Content (Join-Path $out 'last-ocr.json')
  $before=@($words|Where-Object {$_.text -match '0[.,]6[.,]8' -and $_.x -gt 480 -and $_.x -lt 860})
- # Small semibold 9 is transcribed as g by the stock en-US OCR; require the adjacent
- # exact old version, single row/action and verify the fetched public EXE after clicking.
- $after=@($words|Where-Object {$_.text -match '^0[.,]6[.,][9gq] -and $_.x -gt 480 -and $_.x -lt 860}) -and $_.x -gt 480 -and $_.x -lt 860})
+ $after=@($words|Where-Object {$_.text -match '^0[.,]6[.,][9gq]$' -and $_.x -gt 480 -and $_.x -lt 860})
  if($before.Count -eq 1 -and $after.Count -eq 1 -and [Math]::Abs($before[0].y-$after[0].y) -le 8){
   $y=$after[0].y+$after[0].h/2
   $action=@($words|Where-Object {$_.x -gt 820 -and $_.x -lt 965 -and [Math]::Abs(($_.y+$_.h/2)-$y) -le 8})
