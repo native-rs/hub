@@ -58,21 +58,57 @@ fn family(program: &Path, ordinary: &str, quiet: Option<&str>, legacy: bool) -> 
 
 // These releases are known to have shipped NSIS, no quiet entry and /S. Never infer a legacy
 // invocation from the absence of QuietUninstallString on a newer or unrecognised registered build.
-fn known_nsis(key: &str, version: &str) -> bool {
-    matches!(
-        (key, version),
-        (
-            "native.Peek.Preview" | "native.Find.Preview" | "native.Disk.Preview",
-            "0.1.0"
-        ) | ("native.Flow.Preview", "0.3.0")
-            | ("native.Run.Preview", "0.2.0")
-            | ("native.Path.Preview.Local", "0.3.5")
-    )
+fn known_nsis(key: &str, version: &str) -> Option<&'static str> {
+    Some(match (key, version) {
+        ("native.Peek.Preview", "0.1.0") => {
+            "6067e3d621f1b3f33cf9b29fbee0836f27a3b3b3b1f640edefa5ce69d8cda9ae"
+        }
+        ("native.Find.Preview", "0.1.0") => {
+            "d323818783313966245dc49b1b158a1ea945acd3cffbf0fde186c1a693c9c395"
+        }
+        ("native.Disk.Preview", "0.1.0") => {
+            "fadc6a2ebcfe644f4f5422b9a0daa22b204fad36486e465379ac3c01e98f3b56"
+        }
+        ("native.Run.Preview", "0.2.0") => {
+            "e74b27885305d6e4c1372e855ed50b787b91e32409e31bb05a5337ef00d11802"
+        }
+        ("native.Clip.Preview", "0.9.0") => {
+            "8fd09dbfe1fed3728937a659c24da406638582b98be0ddea30c5be513ca0fd84"
+        }
+        ("native.Srez.Preview", "0.1.16") => {
+            "9b8c03d310e613e939a7d7edc3ee2cfed291a0708f859ee9558b1a2e788272a2"
+        }
+        ("native.Flow.Preview", "0.3.0") => {
+            "1d3190c7247e9b9452092583e1c1e8e6a98e38256b2688cd70df0a4a3135f5c4"
+        }
+        ("native.Path.Preview.Local", "0.3.5") => {
+            "37456ef30358cee474ef4ce55115ebbf92853852f3d5276ce494a740a160a8fa"
+        }
+        _ => return None,
+    })
+}
+
+struct Registered {
+    path: PathBuf,
+    args: &'static [&'static str],
+    legacy_hash: Option<&'static str>,
+}
+
+fn matches_legacy(mut bytes: impl io::Read, expected: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let mut sha = Sha256::new();
+    if io::copy(&mut io::Read::take(&mut bytes, 1024 * 1024 + 1), &mut sha)
+        .is_ok_and(|n| n > 0 && n <= 1024 * 1024)
+    {
+        format!("{:x}", sha.finalize()) == expected
+    } else {
+        false
+    }
 }
 
 /// Lightweight availability is recalculated by the worker, never by the render thread.
 /// No alternate candidate is selected by directory listing or presence of a nearby executable.
-pub(crate) fn uninstaller(app: &Installation) -> Option<(PathBuf, &'static [&'static str])> {
+fn registered(app: &Installation) -> Option<Registered> {
     if app.id == "native.hub" || !shell_session::plain(&app.executable) {
         return None;
     }
@@ -95,10 +131,10 @@ pub(crate) fn uninstaller(app: &Installation) -> Option<(PathBuf, &'static [&'st
     } else {
         parent
     };
+    let legacy_hash = known_nsis(id, &version);
     for name in ["Uninstall.exe", "unins000.exe"] {
         let path = folder.join(name);
-        let Some(family) = family(&path, &ordinary, quiet.as_deref(), known_nsis(id, &version))
-        else {
+        let Some(family) = family(&path, &ordinary, quiet.as_deref(), legacy_hash.is_some()) else {
             continue;
         };
         if !shell_session::plain(&path) {
@@ -115,12 +151,37 @@ pub(crate) fn uninstaller(app: &Installation) -> Option<(PathBuf, &'static [&'st
             {
                 INNO
             }
-            Family::Nsis if app.id != "native.shell" => NSIS,
+            Family::Nsis if app.id != "native.shell" => {
+                let publisher = read_optional(&key, "Publisher").ok()??;
+                let icon = read_optional(&key, "DisplayIcon").ok()??;
+                if publisher != "native."
+                    || !app
+                        .executable
+                        .to_str()
+                        .is_some_and(|p| p.eq_ignore_ascii_case(&icon))
+                {
+                    return None;
+                }
+                NSIS
+            }
             _ => return None,
         };
-        return Some((path, args));
+        return Some(Registered {
+            path,
+            args,
+            legacy_hash: if family == Family::Nsis {
+                legacy_hash
+            } else {
+                None
+            },
+        });
     }
     None
+}
+
+pub(crate) fn uninstaller(app: &Installation) -> Option<(PathBuf, &'static [&'static str])> {
+    let entry = registered(app)?;
+    Some((entry.path, entry.args))
 }
 
 /// Hold the selected local remover against replacement while revalidating and starting it.
@@ -129,12 +190,19 @@ pub(crate) fn start_removal(
     program: &Path,
     args: &[&str],
 ) -> Option<io::Result<(Child, crate::removal::Removal)>> {
-    let _hold = fs::OpenOptions::new()
+    let hold = fs::OpenOptions::new()
         .read(true)
         .share_mode(1)
         .open(program)
         .ok()?;
-    let (again, fixed) = uninstaller(app)?;
+    let Registered {
+        path: again,
+        args: fixed,
+        legacy_hash,
+    } = registered(app)?;
+    if legacy_hash.is_some_and(|expected| !matches_legacy(&hold, expected)) {
+        return None;
+    }
     if again != program || fixed != args {
         return None;
     }
@@ -155,6 +223,18 @@ pub(crate) fn start_removal(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_identity_and_bytes_are_both_required() {
+        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(matches_legacy(&b"abc"[..], expected));
+        assert!(!matches_legacy(&b"abd"[..], expected));
+        assert!(!matches_legacy(&b""[..], expected));
+        assert!(known_nsis("native.Run.Preview", "0.2.0").is_some());
+        assert_eq!(known_nsis("native.Run.Preview", "0.2.1"), None);
+        assert!(known_nsis("native.Srez.Preview", "0.1.16").is_some());
+        assert_eq!(known_nsis("native.Srez.Preview", "0.1.22"), None);
+    }
+
     #[test]
     fn only_a_registered_same_program_and_known_quiet_form_match() {
         let folder = Path::new(r"C:\Programs\native тест");
