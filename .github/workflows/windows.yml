@@ -222,6 +222,33 @@ jobs:
           HUB_SHA256: ${{ needs.desktop.outputs.hub_sha256 }}
         run: ./scripts/test-hub-upgrade.ps1 -Baseline $env:BASELINE -CandidateDir candidate -HubSha256 $env:HUB_SHA256
 
+  shared-ui:
+    needs: desktop
+    if: github.event_name == 'pull_request' && github.repository == 'native-rs/hub'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: native-hub-setup
+          path: candidate
+      - name: Compare real Hub before and after the shared SDK migration
+        shell: pwsh
+        env:
+          HUB_SHA256: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: ./scripts/test-shared-layout.ps1 -CandidateDir candidate -HubSha256 $env:HUB_SHA256
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: hub-shared-ui-comparison
+          path: shared-ui-evidence/
+          retention-days: 7
+
   desktop-ui:
     needs: desktop
     if: github.event_name == 'pull_request' && github.repository == 'native-rs/hub'
