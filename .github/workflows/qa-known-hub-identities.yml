@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 8
     strategy:
       matrix:
-        version: ['0.6.0','0.6.1']
+        version: ['0.6.2','0.6.3']
     steps:
       - name: Hash only the authentic installed tree and ARP row on an empty profile
         env:
@@ -19,7 +19,7 @@ jobs:
           $ErrorActionPreference='Stop'
           if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub'){throw 'Hosted Hub only'}
           $v=$env:BASELINE
-          $pin=@{'0.6.0'='ef471e307c0a4f7d14b7317317200c279f452d399e32605ef80fc8a42baf6150';'0.6.1'='dbd5369b272ee561bc5a4e1b72ad83bb06e7fce18b9b5a7f8cd82b1a358bc603'}[$v]
+          $pin=@{'0.6.2'='e58733a896f34450a8cd6db53d5c655388a6501cc41b8f328eb9fd2c4ecc2b04';'0.6.3'='0ebc0747f216b53e9fc8107b62cd407c7030b583a27603941ad35d3e6c697b4d'}[$v]
           if(!$pin){throw 'Unknown version'}
           $dir=Join-Path $env:LOCALAPPDATA 'Programs/native/Hub Preview'
           $row='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub.Preview_is1'
