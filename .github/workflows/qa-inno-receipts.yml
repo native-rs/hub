@@ -1,0 +1,21 @@
+name: Official Inno family inventory (disposable Windows)
+on:
+  push:
+    branches: ['qa/inno-receipt-inventory']
+permissions: { contents: read }
+jobs:
+  inventory:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix: { scenario: [default, custom, update] }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Inspect official registered product, shortcut and receipts only
+        run: ./tools/hub-inno-inventory/inspect.ps1 -Case ${{ matrix.scenario }}
+      - uses: actions/upload-artifact@v5
+        with:
+          name: official-inno-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/inno-receipts.json
