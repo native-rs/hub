@@ -26,7 +26,22 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+[ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellLinkWInventory {
+    [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int capacity, IntPtr findData, uint flags);
+}
 public static class HubLongPath {
+  public static string ReadLinkTarget(string file) {
+    var cls = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"), true);
+    var link = Activator.CreateInstance(cls);
+    try {
+      ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(file, 0);
+      var dst = new StringBuilder(32768);
+      var hr = ((IShellLinkWInventory)link).GetPath(dst, dst.Capacity, IntPtr.Zero, 0);
+      if (hr != 0) throw new InvalidOperationException("IShellLinkW::GetPath: " + hr);
+      return dst.ToString();
+    } finally { Marshal.FinalReleaseComObject(link); }
+  }
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
   public static extern uint GetLongPathNameW(string src, StringBuilder dst, uint n);
 }
@@ -54,9 +69,11 @@ function Snapshot([string]$version) {
   $shell=New-Object -ComObject WScript.Shell
   $targets=@($links | ForEach-Object{$shell.CreateShortcut($_.FullName).TargetPath})
   Write-Host ('Link inventory: paths={0}; targets={1}; expected={2}' -f ($links.FullName -join ';'),($targets -join ';'),(Join-Path $base 'Hub.exe'))
-  $resolved=if($targets.Count -eq 1){Local-LongName $targets[0]}
+  $wide=if($links.Count -eq 1){[HubLongPath]::ReadLinkTarget($links[0].FullName)}
+  $resolved=if($wide){Local-LongName $wide}
+  Write-Host "IShellLinkW raw/long: $wide => $resolved"
   if($links.Count -ne 1 -or !$resolved -or $resolved -ine (Local-LongName (Join-Path $base 'Hub.exe'))){throw 'Missing unique official shortcut to expected installed executable'}
-  [ordered]@{case=$Case;version=$version;installer=$sha[$version];root=$base;registry=$fields;files=$files;shortcut=$links[0].FullName;target=$targets[0];resolved_target=$resolved;marker=[IO.File]::ReadAllText($marker)}
+  [ordered]@{case=$Case;version=$version;installer=$sha[$version];root=$base;registry=$fields;files=$files;shortcut=$links[0].FullName;wscript_target=$targets[0];target=$wide;resolved_target=$resolved;marker=[IO.File]::ReadAllText($marker)}
 }
 $snap=@()
 if($Case -eq 'update'){
