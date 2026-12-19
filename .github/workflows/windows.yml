@@ -224,6 +224,7 @@ jobs:
         fixtures:
           - 'peek-nsis,find-nsis,disk-nsis'
           - 'path-nsis,run-nsis,flow-nsis'
+          - 'flow-nsis' # repeat old detached cleanup in a separate clean Windows run
           - 'clip-nsis,srez-nsis'
           - 'peek-sdk,find-sdk,disk-sdk'
           - 'run-sdk,clip-sdk,srez-sdk'

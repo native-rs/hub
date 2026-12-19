@@ -91,6 +91,7 @@ fn known_nsis(key: &str, version: &str) -> Option<&'static str> {
 struct Registered {
     path: PathBuf,
     args: &'static [&'static str],
+    uninstall_key: Vec<u16>,
     legacy_hash: Option<&'static str>,
 }
 
@@ -173,6 +174,7 @@ fn registered(app: &Installation) -> Option<Registered> {
         return Some(Registered {
             path,
             args,
+            uninstall_key: key,
             legacy_hash: if family == Family::Nsis {
                 legacy_hash
             } else {
@@ -202,6 +204,7 @@ pub(crate) fn start_removal(
     let Registered {
         path: again,
         args: fixed,
+        uninstall_key,
         legacy_hash,
     } = registered(app)?;
     if legacy_hash.is_some_and(|expected| !matches_legacy(&hold, expected)) {
@@ -215,7 +218,8 @@ pub(crate) fn start_removal(
     } else {
         None
     };
-    let state = crate::removal::Removal::new(app.executable.clone(), receipt);
+    let state = crate::removal::Removal::new(app.executable.clone(), receipt)
+        .with_windows_registration(uninstall_key);
     Some(
         Command::new(again)
             .args(fixed)

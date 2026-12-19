@@ -47,6 +47,22 @@ fn read(key: &[u16], field: &str) -> Option<String> {
     read_optional(key, field).ok().flatten()
 }
 
+/// Used only after a confirmed uninstall was launched. An inaccessible record is not gone.
+pub(super) fn registration_absent(key: &[u16]) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW,
+    };
+    let mut entry: HKEY = null_mut();
+    let result = unsafe {
+        RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_QUERY_VALUE, &mut entry)
+    };
+    if result == 0 {
+        unsafe { RegCloseKey(entry) };
+    }
+    matches!(result, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND)
+}
+
 const PATH_ID: &str = "native.path";
 const PATH_FULL_ARP: &str = "native.Path.Rebuilt.Preview";
 
