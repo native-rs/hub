@@ -1,5 +1,5 @@
 # Exercise the exact released Hub and its real public package feed on disposable Windows.
-param([Parameter(Mandatory)][ValidateSet('Peek','Find','Disk')][string]$Name)
+param([Parameter(Mandatory)][ValidateSet('Peek','Find','Disk')][string]$Name, [Parameter(Mandatory)][ValidateSet('0.6.8','0.6.9')][string]$HubVersion)
 $ErrorActionPreference='Stop'
 if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or
@@ -30,13 +30,14 @@ function Setup([string]$Repo,[string]$Tag,[string]$Asset,[long]$Length,[string]$
  $p=Start-Process $file -ArgumentList $Flags -PassThru
  try {$null=$p.Handle;if (!$p.WaitForExit(90000) -or $p.ExitCode -ne 0){throw "Setup failed: $Asset"}}finally{$p.Dispose()}
 }
-Setup 'hub' 'v0.6.8' 'Hub-Setup-0.6.8-x64.exe' 7165432 'bdc86681c65cad06e4aa63e10079724d6a1c5b349a7bd06a7a3696a40c8902d2' '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+$hubBytes,$hubPin=if($HubVersion -eq '0.6.8') {@(7165432,'bdc86681c65cad06e4aa63e10079724d6a1c5b349a7bd06a7a3696a40c8902d2')}else{@(7167109,'ff6fe9aa8d5547e2123a51cf2fc5b5ea7911c1ac18cfc611c4bbba1f6acec8f1')}
+Setup 'hub' "v$HubVersion" "Hub-Setup-$HubVersion-x64.exe" $hubBytes $hubPin '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 Setup 'path' 'v0.3.5' "$Name-Preview-Setup-0.1.0-x64.exe" $oldBytes $oldSha '/S'
 $base=Get-ItemProperty $appKey
 $hub=Get-ItemProperty $hubKey
 $exe=Join-Path $hub.InstallLocation 'Hub.exe'
 $appExe=Join-Path $base.InstallLocation "$Name.exe"
-if ($base.DisplayVersion -ne '0.1.0' -or $hub.DisplayVersion -ne '0.6.8' -or (Get-FileHash $appExe).Hash -ieq $peSha){throw 'Wrong public baseline'}
+if ($base.DisplayVersion -ne '0.1.0' -or $hub.DisplayVersion -ne $HubVersion -or (Get-FileHash $appExe).Hash -ieq $peSha){throw 'Wrong public baseline'}
 $note=Join-Path $base.InstallLocation 'user-file.txt'
 [IO.File]::WriteAllText($note,'retain me')
 $pref=Join-Path $native 'native.hub\catalog.json'
@@ -119,4 +120,4 @@ $entries=@(Get-ChildItem $arpBase|Where-Object { $_.GetValue('InstallLocation') 
 if($entries.Count -ne 1 -or $entries[0].PSChildName -ne "native.$Name.Preview_is1"){throw 'Side by side registration'}
 Start-Sleep -Seconds 2;$shell.SendKeys('{F5}');Start-Sleep -Seconds 45;Shot '04-check-again'
 $b=Frame;try {if ($null -ne (Batch $b)){throw 'Installer offered again despite successful update'}} finally {$b.Dispose()}
-@{hub='0.6.8'; component=$Name; from='0.1.0'; to=$now.DisplayVersion; installerSha256=$newSha; installedPeSha256=$peSha; platform=[Environment]::OSVersion.VersionString}|ConvertTo-Json|Set-Content (Join-Path $out 'result.json')
+@{hub=$HubVersion; component=$Name; from='0.1.0'; to=$now.DisplayVersion; installerSha256=$newSha; installedPeSha256=$peSha; platform=[Environment]::OSVersion.VersionString}|ConvertTo-Json|Set-Content (Join-Path $out 'result.json')

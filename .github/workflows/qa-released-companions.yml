@@ -11,17 +11,18 @@ jobs:
       fail-fast: false
       matrix:
         component: [Peek, Find, Disk]
+        hub: ['0.6.8','0.6.9']
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Real Hub F5, Update all, confirmation and second check
         shell: pwsh
-        run: ./scripts/test-published-companions.ps1 -Name ${{ matrix.component }}
+        run: ./scripts/test-published-companions.ps1 -Name ${{ matrix.component }} -HubVersion ${{ matrix.hub }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: public-hub-${{ matrix.component }}
+          name: public-hub-${{ matrix.hub }}-${{ matrix.component }}
           path: public-hub-evidence/
           retention-days: 7
           if-no-files-found: warn
