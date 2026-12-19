@@ -1,0 +1,122 @@
+# Exercise the exact released Hub and its real public package feed on disposable Windows.
+param([Parameter(Mandatory)][ValidateSet('Peek','Find','Disk')][string]$Name)
+$ErrorActionPreference='Stop'
+if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or
+    $env:GITHUB_REF -cne 'refs/heads/qa/companions-011-released-hub') {throw 'Disposable hosted Windows QA only'}
+$native=Join-Path $env:LOCALAPPDATA 'native'
+if (Test-Path $native) {throw 'Expected empty profile'}
+$work=(New-Item -Type Directory -Path (Join-Path $env:RUNNER_TEMP 'companion-hub-smoke')).FullName
+$out=(New-Item -Type Directory 'public-hub-evidence').FullName
+$arpBase='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$appKey="$arpBase\native.$Name.Preview_is1"
+$hubKey="$arpBase\native.Hub_is1"
+$pins=@{
+ Peek=@(30373275,'0c5257314b6b1232ab668d181dc83adf105684cf66aafce03feae0e72fb1b15c',7900475,'d35b6a3d3c2e26ce9936fdea87e94523013382f8639ede0bf2bcf4f78682156a','1242a78a9ffff91a0fde6292ad88567f18b58164808ddc8c69ed0cff37a80232')
+ Find=@(30335799,'ca747ada18f1465f2e7bc3e8b9a20cfdf85ef0487f4f9c52ef7a22df8d2e6901',7889755,'833b4f47820666200fd21941345a73dc6b52eb10df1a4c87786018669967ba6a','7c64be9b554f01cbb74429f28e89d42732cb93cc0c8003bee8955bb9a9e5b6e7')
+ Disk=@(30374211,'0f75375efa308827229b2e7a589d9663d9f3e73c0776822e3cc021c535b4de07',7904001,'de3fa63f43f05ada82c4a110adc230e71adfffcb9c232efdd0c42732ce64bf38','a03974698d36170403cbfd71acfaa83b4c69e2d5353e898fb1f4037db828d933')
+}[$Name]
+$oldBytes,$oldSha,$newBytes,$newSha,$peSha=$pins
+$full=Invoke-RestMethod 'https://api.github.com/repos/native-rs/path/releases/latest' -TimeoutSec 30
+$release=Invoke-RestMethod 'https://api.github.com/repos/native-rs/path/releases/tags/light-v0.3.6' -TimeoutSec 30
+if ($full.tag_name -cne 'v0.3.73' -or $full.prerelease -or $full.draft -or $release.tag_name -cne 'light-v0.3.6' -or $release.prerelease -or $release.draft){throw 'Wrong public release state'}
+$candidate="$Name-Preview-Setup-0.1.1-x64.exe"
+$m=@($release.assets|Where-Object name -ceq $candidate)
+if($m.Count -ne 1 -or $m[0].digest -cne "sha256:$newSha" -or $m[0].size -ne $newBytes -or $m[0].state -ne 'uploaded'){throw 'Published installer mismatch'}
+function Setup([string]$Repo,[string]$Tag,[string]$Asset,[long]$Length,[string]$Hash,[string]$Flags){
+ $file=Join-Path $work $Asset
+ Invoke-WebRequest "https://github.com/native-rs/$Repo/releases/download/$Tag/$Asset" -OutFile $file -TimeoutSec 120 -MaximumRetryCount 2
+ if ((Get-Item $file).Length -ne $Length -or (Get-FileHash $file).Hash -ine $Hash) {throw "Wrong public baseline: $Asset"}
+ $p=Start-Process $file -ArgumentList $Flags -PassThru
+ try {$null=$p.Handle;if (!$p.WaitForExit(90000) -or $p.ExitCode -ne 0){throw "Setup failed: $Asset"}}finally{$p.Dispose()}
+}
+Setup 'hub' 'v0.6.8' 'Hub-Setup-0.6.8-x64.exe' 7165432 'bdc86681c65cad06e4aa63e10079724d6a1c5b349a7bd06a7a3696a40c8902d2' '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+Setup 'path' 'v0.3.5' "$Name-Preview-Setup-0.1.0-x64.exe" $oldBytes $oldSha '/S'
+$base=Get-ItemProperty $appKey
+$hub=Get-ItemProperty $hubKey
+$exe=Join-Path $hub.InstallLocation 'Hub.exe'
+$appExe=Join-Path $base.InstallLocation "$Name.exe"
+if ($base.DisplayVersion -ne '0.1.0' -or $hub.DisplayVersion -ne '0.6.8' -or (Get-FileHash $appExe).Hash -ieq $peSha){throw 'Wrong public baseline'}
+$note=Join-Path $base.InstallLocation 'user-file.txt'
+[IO.File]::WriteAllText($note,'retain me')
+$pref=Join-Path $native 'native.hub\catalog.json'
+$null=New-Item -Type Directory -Force (Split-Path $pref)
+'{"automatic":false,"alphabetical":false,"list":true,"theme":"light"}' | Set-Content $pref -Encoding utf8NoBOM
+$start=[Environment]::GetFolderPath('Programs')
+$shell=New-Object -ComObject WScript.Shell
+$link=@(Get-ChildItem $start -Filter 'Hub.lnk' -File -Recurse)
+if ($link.Count -ne 1 -or $shell.CreateShortcut($link[0].FullName).TargetPath -ne $exe) {throw 'Start menu registration mismatch'}
+Add-Type -AssemblyName System.Drawing,System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class HubUi {
+  [StructLayout(LayoutKind.Sequential)] public struct Point {public int X; public int Y;}
+  [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left; public int Top; public int Right; public int Bottom;}
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int cmd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect r);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref Point p);
+}
+'@
+[void][HubUi]::SetProcessDPIAware()
+
+Start-Process $link[0].FullName
+$end=[DateTime]::UtcNow.AddSeconds(35)
+do {Start-Sleep -Milliseconds 400; $app=Get-Process Hub -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq $exe -and $_.MainWindowHandle -and $_.MainWindowTitle -eq 'native. / Hub'}}until($app -or [DateTime]::UtcNow -gt $end)
+if (!$app) {throw 'Released Hub did not open'}
+$h=$app.MainWindowHandle
+[void][HubUi]::ShowWindow($h,3); [void]$shell.AppActivate($app.Id); [void][HubUi]::SetForegroundWindow($h)
+function Frame {
+ $r=New-Object HubUi+Rect; $origin=New-Object HubUi+Point
+ if (![HubUi]::GetClientRect($h,[ref]$r) -or ![HubUi]::ClientToScreen($h,[ref]$origin) -or
+     $r.Right -ne 1024 -or $r.Bottom -ne 720 -or [HubUi]::GetForegroundWindow() -ne $h){throw 'Unrecognised Hub desktop / client; not clicking'}
+ $b=[Drawing.Bitmap]::new($r.Right,$r.Bottom); $g=[Drawing.Graphics]::FromImage($b)
+ try {$g.CopyFromScreen($origin.X,$origin.Y,0,0,$b.Size)} finally {$g.Dispose()}
+ return $b
+}
+function Shot([string]$n){$b=Frame;try{$b.Save((Join-Path $out "$n.png"),[Drawing.Imaging.ImageFormat]::Png)}finally{$b.Dispose()}}
+# Find the single filled primary command in the Updates heading, only after it becomes enabled;
+# excludes title bar, toolbar and product rows. Do not guess on an unknown layout.
+function Batch($b) {
+ $ys=@()
+ for ($y=86;$y -le 178;$y+=2){
+    $hits=0
+    for ($x=875;$x -le 985;$x+=2){$p=$b.GetPixel($x,$y);if ([Math]::Abs($p.R-46) -le 3 -and [Math]::Abs($p.G-46) -le 3 -and [Math]::Abs($p.B-48) -le 4){$hits++}}
+    if ($hits -ge 29){$ys+= $y}
+ }
+ if ($ys.Count -lt 7 -or $ys[-1]-$ys[0] -gt 38){return $null}
+ return [int](($ys[0]+$ys[-1])/2)
+}
+function Press([int]$x,[int]$y){
+ $origin=New-Object HubUi+Point
+ if ([HubUi]::GetForegroundWindow() -ne $h -or ![HubUi]::ClientToScreen($h,[ref]$origin)){throw 'Lost foreground before click'}
+ [void][HubUi]::SetCursorPos($origin.X+$x,$origin.Y+$y);Start-Sleep -Milliseconds 160
+ [HubUi]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[HubUi]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+}
+Start-Sleep -Milliseconds 800
+$shell.SendKeys('^4');Start-Sleep -Milliseconds 600;Shot '00-updates';$shell.SendKeys('{F5}')
+$end=[DateTime]::UtcNow.AddSeconds(140); $y0=$null
+do {Start-Sleep -Milliseconds 500;$b=Frame;try{$y0=Batch $b}finally{$b.Dispose()}}until($null -ne $y0 -or [DateTime]::UtcNow -gt $end)
+Shot '01-checked-public-feed'
+if ($null -eq $y0){throw 'No enabled batch button; see released Hub screenshot'}
+Press 938 $y0;Start-Sleep -Milliseconds 750;Shot '02-confirm'
+if ([HubUi]::GetForegroundWindow() -ne $h){throw 'Cannot confirm unknown dialog'}
+$shell.SendKeys('{ENTER}')
+$end=[DateTime]::UtcNow.AddSeconds(180)
+do {
+ Start-Sleep -Milliseconds 250
+ $now=Get-ItemProperty $appKey -ErrorAction SilentlyContinue
+}until(($now -and $now.DisplayVersion -eq '0.1.1') -or [DateTime]::UtcNow -gt $end)
+Shot '03-after-update'
+if (!$now -or $now.DisplayVersion -ne '0.1.1' -or $now.InstallLocation -ne $base.InstallLocation -or
+    !(Test-Path $appExe) -or (Get-FileHash $appExe).Hash -ine $peSha -or [IO.File]::ReadAllText($note) -cne 'retain me') {throw 'Hub did not deliver the expected PE and preserve the original installation'}
+$entries=@(Get-ChildItem $arpBase|Where-Object { $_.GetValue('InstallLocation') -eq $now.InstallLocation })
+if($entries.Count -ne 1 -or $entries[0].PSChildName -ne "native.$Name.Preview_is1"){throw 'Side by side registration'}
+Start-Sleep -Seconds 2;$shell.SendKeys('{F5}');Start-Sleep -Seconds 45;Shot '04-check-again'
+$b=Frame;try {if ($null -ne (Batch $b)){throw 'Installer offered again despite successful update'}} finally {$b.Dispose()}
+@{hub='0.6.8'; component=$Name; from='0.1.0'; to=$now.DisplayVersion; installerSha256=$newSha; installedPeSha256=$peSha; platform=[Environment]::OSVersion.VersionString}|ConvertTo-Json|Set-Content (Join-Path $out 'result.json')

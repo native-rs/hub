@@ -1,0 +1,27 @@
+name: Installed Hub discovers and upgrades independently released companions
+on:
+  push:
+    branches: [qa/companions-011-released-hub]
+permissions: {contents: read}
+jobs:
+  installed-hub:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [Peek, Find, Disk]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Real Hub F5, Update all, confirmation and second check
+        shell: pwsh
+        run: ./scripts/test-published-companions.ps1 -Name ${{ matrix.component }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-hub-${{ matrix.component }}
+          path: public-hub-evidence/
+          retention-days: 7
+          if-no-files-found: warn
