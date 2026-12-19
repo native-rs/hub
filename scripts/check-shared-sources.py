@@ -6,7 +6,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SDK = "https://github.com/native-rs/sdk"
 BRIDGE = "https://github.com/native-rs/bridge"
-PINS = {"native-ui": (SDK, "b98e608cc06ad92c888ac6b5061210b1394c4b61"), "native-contracts": (SDK, "3c71f9487a1e1faae5a0d95e26dc4301225f1580"), "native-bridge": (BRIDGE, "bf3383b65124828ca213c6b1b1e4d79484c463a4")}
+PINS = {"native-ui": (SDK, "b98e608cc06ad92c888ac6b5061210b1394c4b61"), "native-contracts": (SDK, "20a032efec294e3efb025d9d46b6d5470c52b8b6"), "native-bridge": (BRIDGE, "9e259f8dda250699f5ff937f9549b802e9d83e2e")}
 
 def check(manifest, expected):
     data = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc", "--manifest-path", str(manifest)], cwd=ROOT))
@@ -29,5 +29,10 @@ def check(manifest, expected):
     print(f"{manifest.name}: verified {', '.join(expected)}")
 
 if __name__ == "__main__":
+    approved = json.loads((ROOT / "assets/runtime-binding.v1.json").read_text(encoding="utf-8"))
+    if (approved["bridge_rev"], approved["sdk_rev"]) != (
+        PINS["native-bridge"][1], PINS["native-contracts"][1]
+    ):
+        raise SystemExit("Reviewed providers must use the exact protocol pins in the application")
     check(ROOT / "Cargo.toml", PINS)
     check(ROOT / "visual-tests/Cargo.toml", ["native-ui"])
