@@ -1,0 +1,27 @@
+name: Public 0.6.10 Hub downloads correct 0.6.11 installer
+on:
+  push:
+    branches: [qa/public-hub-0611-same-family]
+permissions: {contents: read}
+jobs:
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [stable, preview]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Use actual released client to fetch verified same-family update
+        shell: pwsh
+        run: ./scripts/test-public-hub-0611.ps1 -Family ${{ matrix.family }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-hub-family-${{ matrix.family }}
+          path: public-hub-evidence/
+          retention-days: 7
+          if-no-files-found: warn
