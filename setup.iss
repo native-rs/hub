@@ -1,7 +1,7 @@
 [Setup]
 AppId=native.Hub
 AppName=Hub
-AppVersion=0.6.9
+AppVersion=0.6.10
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Hub
 DefaultGroupName=native.
@@ -14,12 +14,12 @@ WizardStyle=modern
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Hub.exe
 OutputDir=dist
-OutputBaseFilename=Hub-Setup-0.6.9-x64
+OutputBaseFilename=Hub-Setup-0.6.10-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Files]
-Source: "vendor\native-ui\src\gpui_kit\INPUT-LICENSE"; DestDir: "{app}"; DestName: "gpui-apache.txt"; Flags: ignoreversion
+Source: "assets\licenses\gpui-input-LICENSE"; DestDir: "{app}"; DestName: "gpui-apache.txt"; Flags: ignoreversion
 Source: "target\release\Hub.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\native.\Hub"; Filename: "{app}\Hub.exe"

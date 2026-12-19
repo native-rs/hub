@@ -1,6 +1,6 @@
 [package]
 name = "hub-visual-check"
-version = "0.6.8"
+version = "0.6.10"
 edition = "2024"
 publish = false
 
@@ -8,6 +8,6 @@ publish = false
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
-native-ui = {path="../vendor/native-ui",features=["gpui"]}
+native-ui = {git="https://github.com/native-rs/sdk",rev="b98e608cc06ad92c888ac6b5061210b1394c4b61",features=["gpui"]}
 async-channel = "2"
 serde_json = "1"

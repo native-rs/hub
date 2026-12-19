@@ -2243,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "hub-visual-check"
-version = "0.6.8"
+version = "0.6.10"
 dependencies = [
  "async-channel",
  "gpui",
@@ -2975,6 +2975,7 @@ dependencies = [
 [[package]]
 name = "native-ui"
 version = "1.0.0"
+source = "git+https://github.com/native-rs/sdk?rev=b98e608cc06ad92c888ac6b5061210b1394c4b61#b98e608cc06ad92c888ac6b5061210b1394c4b61"
 dependencies = [
  "gpui",
  "serde_json",
@@ -4655,9 +4656,9 @@ dependencies = [
 
 [[package]]
 name = "socket2"
-version = "0.6.8"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
+checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
