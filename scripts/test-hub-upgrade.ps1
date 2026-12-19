@@ -104,8 +104,49 @@ function Assert-UserState {
     }
 }
 
+function Snapshot-Hub {
+    $oldDir=Split-Path $exe
+    $all=[ordered]@{}
+    foreach($f in (Get-ChildItem -LiteralPath $oldDir -Recurse -File -Force|Sort-Object FullName)){
+        $all[[IO.Path]::GetRelativePath($oldDir,$f.FullName)]=(Get-FileHash -LiteralPath $f.FullName).Hash
+    }
+    $values=[ordered]@{};$key=Get-Item -LiteralPath "$uninstall\$arp"
+    foreach($name in ($key.GetValueNames()|Sort-Object)){ $values[$name]=@($key.GetValueKind($name).ToString(),$key.GetValue($name)) }
+    [ordered]@{files=$all;arp=$values;lnk=(Get-FileHash $before.Link).Hash;profile=(Get-FileHash $prefs).Hash;marker=(Get-FileHash $marker).Hash}|ConvertTo-Json -Depth 6 -Compress
+}
+function Reject-Upgrade {
+    $p=Start-Process $newSetup -ArgumentList $flags -PassThru
+    try{$null=$p.Handle;if(!$p.WaitForExit(90000) -or $p.ExitCode -ne 1){throw 'Expected definite refusal with exit 1'}}finally{$p.Dispose()}
+}
+# Keep old bundled tools and any user-owned files with legacy-looking names. Do not execute them.
+if ($Baseline -like 'nsis-*') {
+    $oldDir=Split-Path $exe
+    $unowned=Join-Path $oldDir 'WebView2Loader.dll'
+    if(Test-Path $unowned){throw 'Unexpected baseline file'}
+    [IO.File]::WriteAllText($unowned,'foreign user-owned fixture')
+    $cache=Join-Path $oldDir 'packages'
+    $oldCache=@(Get-ChildItem -LiteralPath $cache -File -Recurse|Sort-Object FullName|Get-FileHash|ForEach-Object {"$($_.Path):$($_.Hash)"})
+    if($oldCache.Count -ne 9){throw 'Unexpected original cache'}
+    $exact=Snapshot-Hub
+    $hold=[IO.File]::Open((Join-Path $oldDir 'Uninstall.exe'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{Reject-Upgrade}finally{$hold.Dispose()}
+    if((Snapshot-Hub) -cne $exact){throw 'Locked original changed'}
+    $notice=Join-Path $oldDir 'gpui-apache.txt'
+    $origin=[IO.File]::ReadAllBytes($notice)
+    try {
+        [IO.File]::AppendAllText($notice,'modified fixture')
+        $changed=Snapshot-Hub;Reject-Upgrade
+        if((Snapshot-Hub) -cne $changed){throw 'Modified original changed after refusal'}
+    } finally { [IO.File]::WriteAllBytes($notice,$origin) }
+    if ((Snapshot-Hub) -cne $exact){throw 'Could not restore isolated original exactly'}
+}
+
 # The initial client is closed; there is no intermediate installer or uninstallation.
 Invoke-Installer $newSetup $flags
+if($Baseline -like 'nsis-*'){
+    $retained=@(Get-ChildItem -LiteralPath $cache -File -Recurse|Sort-Object FullName|Get-FileHash|ForEach-Object {"$($_.Path):$($_.Hash)"})
+    if (($oldCache -join "`n") -cne ($retained -join "`n") -or [IO.File]::ReadAllText($unowned) -cne 'foreign user-owned fixture'){throw 'Legacy cache or unowned file changed'}
+}
 $after = Assert-Installation $new
 if ($after.Program -ne $exe -or $after.Link -ne $before.Link) { throw 'Path or Start menu link changed' }
 if ((Get-FileHash $exe).Hash -ne $HubSha256) { throw 'Registry advanced but the installed binary differs from this build' }
