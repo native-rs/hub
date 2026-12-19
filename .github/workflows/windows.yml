@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 8034220bc7651f8104ea875eccea522c7c1725a0
+  NATIVE_SETUP_REV: b1532938936ddcc22d60232abbe20f5afa57fca1
 jobs:
   desktop:
     outputs:
@@ -204,7 +204,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, preview-065, inno-065, preview-068, inno-068]
+        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068]
     steps:
       - uses: actions/checkout@v6
         with:
