@@ -2243,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "hub-visual-check"
-version = "0.6.8"
+version = "0.6.10"
 dependencies = [
  "async-channel",
  "gpui",
@@ -2975,6 +2975,7 @@ dependencies = [
 [[package]]
 name = "native-ui"
 version = "1.0.0"
+source = "git+https://github.com/native-rs/sdk?rev=b98e608cc06ad92c888ac6b5061210b1394c4b61#b98e608cc06ad92c888ac6b5061210b1394c4b61"
 dependencies = [
  "gpui",
  "serde_json",

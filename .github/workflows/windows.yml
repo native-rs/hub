@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: b1532938936ddcc22d60232abbe20f5afa57fca1
+  NATIVE_SETUP_REV: da42e41f3898229e9afb37d118ade1d19195b204
 jobs:
   desktop:
     outputs:
@@ -24,6 +24,8 @@ jobs:
           Pop-Location
       - name: Check native UI dependencies
         run: |
+          python scripts/check-shared-sources.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $desktop = cargo tree --locked -e normal
           if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
       - run: cargo test --locked
@@ -151,7 +153,7 @@ jobs:
           if (!$version) { throw 'No Cargo package version' }
           $stage = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
           Copy-Item target/release/Hub.exe "$stage/Hub.exe"
-          Copy-Item vendor/native-ui/src/gpui_kit/INPUT-LICENSE "$stage/gpui-apache.txt"
+          Copy-Item assets/licenses/gpui-input-LICENSE "$stage/gpui-apache.txt"
           $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
           $manifest.version = $version
           $file = "$env:RUNNER_TEMP/setup.json"
@@ -204,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068]
+        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069]
     steps:
       - uses: actions/checkout@v6
         with:

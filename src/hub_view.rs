@@ -1076,7 +1076,7 @@ impl Desktop {
                 .kind(if primary { ButtonKind::Primary } else { ButtonKind::Quiet })
                 .disabled(disabled);
             div().w(px(primary_width + 6.)).flex().justify_end().child(
-                if wide_shell_action { button.hub_row_width(px(primary_width)) } else { button.hub_row() },
+                if wide_shell_action { button.compact_row_width(px(primary_width)) } else { button.compact_row() },
             )
         });
         div()
@@ -1574,7 +1574,7 @@ impl Render for Desktop {
                 .collect(),
         )
         .title("Программы")
-        .compact_hub()
+        .compact_navigation()
         .current(PAGES.iter().position(|p| p.0 == self.page))
         .on_select(cx.listener(|this, index: &usize, w, cx| {
             this.act(json!({"ui":"page","page":PAGES[*index].0}), w, cx);
@@ -1588,7 +1588,7 @@ impl Render for Desktop {
                     .help("Установленные приложения Windows"),
             ],
         )
-        .compact_hub()
+        .compact_navigation()
         .current((self.page == "core").then_some(0))
         .on_select(cx.listener(|this, i: &usize, w, cx| {
             let action = if *i == 0 {
@@ -1683,7 +1683,7 @@ impl Render for Desktop {
             self.apps(w, cx)
         };
         Frame::new("Hub")
-            .hub_layout(glyph(ID, 15., c.ink))
+            .flat_sidebar_frame(glyph(ID, 15., c.ink))
             .sidebar(side)
             .sidebar_footer(footer)
             .address(tools)

@@ -1,6 +1,6 @@
 [package]
 name = "native-hub"
-version = "0.6.9"
+version = "0.6.10"
 edition = "2024"
 publish = false
 
@@ -12,16 +12,20 @@ path = "src/main.rs"
 ureq = {version = "3.5", default-features = false, features = ["rustls","platform-verifier"]}
 tempfile = "3"
 sha2 = "0.10.9"
-native-contracts = {path="vendor/native-contracts"}
-native-bridge = {path="vendor/native-bridge"}
+native-contracts = {git="https://github.com/native-rs/sdk",rev="3c71f9487a1e1faae5a0d95e26dc4301225f1580"}
+native-bridge = {git="https://github.com/native-rs/bridge",rev="bf3383b65124828ca213c6b1b1e4d79484c463a4"}
 serde = {version="1",features=["derive"]}
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-native-ui = {path="vendor/native-ui",features=["gpui"]}
+native-ui = {git="https://github.com/native-rs/sdk",rev="b98e608cc06ad92c888ac6b5061210b1394c4b61",features=["gpui"]}
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 async-channel = "2"
 unicode-segmentation = "1"
 raw-window-handle = "0.6"
 windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_LibraryLoader","Win32_Graphics_Gdi","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_System_Threading","Win32_System_Registry","Win32_Storage_FileSystem"]}
+
+# Share the exact request and installation types with the maintained native-bridge.
+[patch."https://github.com/native-rs/bridge"]
+native-contracts = {git="https://github.com/native-rs/sdk",rev="3c71f9487a1e1faae5a0d95e26dc4301225f1580"}
