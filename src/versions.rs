@@ -99,7 +99,7 @@ fn installed_version(exe: &Path, id: &str) -> Option<String> {
     .then_some(version)
 }
 
-fn file_version(path: &Path) -> Option<String> {
+pub(super) fn file_version(path: &Path) -> Option<String> {
     let path = wide(path.as_os_str());
     // Read only the fixed version resource. No module is loaded for execution.
     unsafe {
