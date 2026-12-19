@@ -25,26 +25,26 @@ fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
 }
 
-fn read(key: &[u16], field: &str) -> Option<String> {
+fn read_optional(key: &[u16], field: &str) -> std::io::Result<Option<String>> {
+    use std::io::{Error, ErrorKind};
     let mut buffer = vec![0u16; 32768];
     let mut len = (buffer.len() * 2) as u32;
-    // The buffer has room for len bytes, and both inputs end in NUL.
-    if unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key.as_ptr(),
-            wide(OsStr::new(field)).as_ptr(),
-            RRF_RT_REG_SZ,
-            null_mut(),
-            buffer.as_mut_ptr().cast(),
-            &mut len,
-        )
-    } != 0
-    {
-        return None;
-    }
-    let units = buffer.get(..(len as usize / 2))?;
-    String::from_utf16(units.strip_suffix(&[0])?).ok()
+    let code = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), wide(OsStr::new(field)).as_ptr(),
+            RRF_RT_REG_SZ, null_mut(), buffer.as_mut_ptr().cast(), &mut len)
+    };
+    if code == 2 { return Ok(None) }
+    if code != 0 { return Err(Error::from_raw_os_error(code as i32)) }
+    if !len.is_multiple_of(2) { return Err(ErrorKind::InvalidData.into()) }
+    let body = buffer.get(..len as usize / 2)
+        .and_then(|u| u.strip_suffix(&[0]))
+        .filter(|u| !u.contains(&0))
+        .ok_or(ErrorKind::InvalidData)?;
+    String::from_utf16(body).map(Some).map_err(|_| ErrorKind::InvalidData.into())
+}
+
+fn read(key: &[u16], field: &str) -> Option<String> {
+    read_optional(key, field).ok().flatten()
 }
 
 const PATH_ID: &str = "native.path";
@@ -139,43 +139,10 @@ pub fn version(app: &Installation) -> Option<String> {
         .find_map(|id| installed_version(&app.executable, id))
         .or_else(|| (app.id == "native.srez").then(|| file_version(&app.executable)).flatten())
 }
-/// The uninstaller of an installation that Hub can remove without a wizard, with its arguments.
-/// It is the program beside the executable Hub already starts, and only when Windows has that
-/// folder registered as the installation of this application: the shared native. setup
-/// (`Uninstall.exe`) or the earlier Inno Setup wizard (`unins000.exe`). Hub itself is not offered.
-pub fn uninstaller(app: &Installation) -> Option<(std::path::PathBuf, &'static [&'static str])> {
-    if app.id == "native.shell" {
-        shell_session::verified(app)?;
-        return Some((app.executable.parent()?.join("Uninstall.exe"), &["/silent"]));
-    }
-    if app.id == "native.hub" {
-        return None;
-    }
-    let parent = app.executable.parent()?;
-    let id = keys(&app.id)
-        .iter()
-        .find(|id| installed_version(&app.executable, id).is_some())?;
-    // Path Rebuilt keeps its program one folder below the installation.
-    let folder = if *id == PATH_FULL_ARP {
-        parent.parent()?
-    } else {
-        parent
-    };
-    let own = folder.join("Uninstall.exe");
-    if own.is_file() {
-        // Both native-setup and earlier NSIS packages use Uninstall.exe. native-setup writes
-        // QuietUninstallString and closes a running program; NSIS needs /S (case-sensitive).
-        let args: &'static [&'static str] = if read(&uninstall_key(id), "QuietUninstallString").is_some() {
-            &["/silent"]
-        } else {
-            &["/S"]
-        };
-        return Some((own, args));
-    }
-    let inno = folder.join("unins000.exe");
-    inno.is_file()
-        .then_some((inno, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]))
-}
+#[path = "registered_removal.rs"]
+mod registered_removal;
+pub(crate) use registered_removal::{start_removal, uninstaller};
+
 /// Only a native-setup receipt for this installed app needs the deferred file-cleanup wait.
 pub(crate) fn sdk_cleanup_receipt(
     app: &Installation,
