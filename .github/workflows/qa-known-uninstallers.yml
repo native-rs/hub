@@ -1,0 +1,47 @@
+name: Record the two original archived NSIS registrations
+on:
+  push:
+    branches: [qa/two-official-legacy-uninstallers]
+    paths: ['.github/workflows/qa-known-uninstallers.yml']
+permissions: {contents: read}
+jobs:
+  read-records:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Inspect exact official packages on an empty hosted machine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_REF -cne 'refs/heads/qa/two-official-legacy-uninstallers'){throw 'Not disposable QA'}
+          $fixtures=@(
+            @('native.Flow.Preview_is1','0.3.0','Flow.exe','Flow-Preview-Setup-0.3.0-x64.exe','https://github.com/native-rs/flow/releases/download/v0.3.0','6705c34e9a945d13e179f87c5be1fd2a2373bf78ad3542db2147951afa5194c5'),
+            @('native.Path.Preview.Local','0.3.5','Path.exe','Path-Preview-Setup-0.3.5-x64.exe','https://github.com/native-rs/path/releases/download/v0.3.5','3324bc6c32e1ed01b64391b317d330071df7f018ea5172dc487206e01f08e9e4')
+          )
+          $report=@()
+          foreach($f in $fixtures){
+            $arp,$v,$name,$fname,$url,$digest=$f
+            $key="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$arp"
+            if(Test-Path -LiteralPath $key){throw 'Expected no prior registration'}
+            $file=Join-Path $env:RUNNER_TEMP $fname
+            Invoke-WebRequest -Uri "$url/$fname" -OutFile $file -MaximumRetryCount 2 -TimeoutSec 120
+            if((Get-FileHash $file).Hash -ine $digest){throw 'Unexpected public installer'}
+            $p=Start-Process $file -ArgumentList '/S' -PassThru
+            try{$null=$p.Handle;if(!$p.WaitForExit(90000) -or $p.ExitCode){throw 'Historical fixture did not install'}}finally{$p.Dispose()}
+            $item=Get-Item -LiteralPath $key
+            foreach($n in 'DisplayVersion','InstallLocation','DisplayIcon','Publisher','UninstallString'){
+              if($item.GetValueKind($n) -ne [Microsoft.Win32.RegistryValueKind]::String){throw "Unexpected $n type"}
+            }
+            $dir=$item.GetValue('InstallLocation')
+            $app=Join-Path $dir $name
+            $un=Join-Path $dir 'Uninstall.exe'
+            if($item.GetValue('DisplayVersion') -ne $v -or $item.GetValue('Publisher') -ne 'native.' -or $item.GetValue('DisplayIcon') -ine $app -or $item.GetValue('UninstallString') -ine ('"'+$un+'"') -or $item.GetValueNames() -contains 'QuietUninstallString' -or !(Test-Path -LiteralPath $app -PathType Leaf)){throw 'Original registered family not confirmed'}
+            $report+=@{key=$arp;version=$v;installer=$digest;size=(Get-Item $un).Length;uninstaller=(Get-FileHash $un).Hash.ToLowerInvariant();quiet=$false}
+          }
+          $j=$report|ConvertTo-Json
+          $j|Write-Host
+          $j|Set-Content "$env:RUNNER_TEMP/registered-historical.json"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: registered-historical
+          path: ${{ runner.temp }}/registered-historical.json
