@@ -21,6 +21,23 @@ function Install-Official([string]$version,[bool]$explicitDir) {
   $child=Start-Process $p -ArgumentList $argsFixed -PassThru
   try{$null=$child.Handle;if(!$child.WaitForExit(90000) -or $child.ExitCode){throw 'Official fixture failed'}}finally{$child.Dispose()}
 }
+# WScript may legally return the 8.3 spelling for a non-ASCII shortcut target.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class HubLongPath {
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+  public static extern uint GetLongPathNameW(string src, StringBuilder dst, uint n);
+}
+'@
+function Local-LongName([string]$path){
+  if(!$path -or $path -notmatch '^[A-Za-z]:\\'){return $null}
+  $sb=[Text.StringBuilder]::new(32768)
+  $n=[HubLongPath]::GetLongPathNameW($path,$sb,$sb.Capacity)
+  if(!$n -or $n -ge $sb.Capacity){return $null}
+  $sb.ToString()
+}
 function Snapshot([string]$version) {
   $regItem=Get-Item $reg
   $a=Get-ItemProperty $reg
@@ -36,8 +53,10 @@ function Snapshot([string]$version) {
   $links=@(Get-ChildItem -LiteralPath $start -Filter 'Hub.lnk' -File -Recurse)
   $shell=New-Object -ComObject WScript.Shell
   $targets=@($links | ForEach-Object{$shell.CreateShortcut($_.FullName).TargetPath})
-  if($links.Count -ne 1 -or $targets[0] -ine (Join-Path $base 'Hub.exe')){throw 'Missing unique official shortcut'}
-  [ordered]@{case=$Case;version=$version;installer=$sha[$version];root=$base;registry=$fields;files=$files;shortcut=$links[0].FullName;target=$targets[0];marker=[IO.File]::ReadAllText($marker)}
+  Write-Host ('Link inventory: paths={0}; targets={1}; expected={2}' -f ($links.FullName -join ';'),($targets -join ';'),(Join-Path $base 'Hub.exe'))
+  $resolved=if($targets.Count -eq 1){Local-LongName $targets[0]}
+  if($links.Count -ne 1 -or !$resolved -or $resolved -ine (Local-LongName (Join-Path $base 'Hub.exe'))){throw 'Missing unique official shortcut to expected installed executable'}
+  [ordered]@{case=$Case;version=$version;installer=$sha[$version];root=$base;registry=$fields;files=$files;shortcut=$links[0].FullName;target=$targets[0];resolved_target=$resolved;marker=[IO.File]::ReadAllText($marker)}
 }
 $snap=@()
 if($Case -eq 'update'){
