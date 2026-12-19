@@ -94,7 +94,10 @@ fn parse(authority: &GitHubRepo<'_>, bytes: &[u8], cached: Option<&Catalog>) -> 
     if c.schema != 1 || c.generation == 0 || c.components.len() > 64 {
         return None;
     }
-    let builtin = crate::packages::ids();
+    // Reserve both installable products and planned built-in cards, even off-network.
+    let builtin: Vec<serde_json::Value> =
+        serde_json::from_slice(include_bytes!("../catalog.v1.json")).ok()?;
+    let installed = crate::packages::ids();
     let mut ids = BTreeSet::new();
     let mut repos = BTreeSet::new();
     for p in &c.components {
@@ -102,7 +105,10 @@ fn parse(authority: &GitHubRepo<'_>, bytes: &[u8], cached: Option<&Catalog>) -> 
             || p.id.strip_prefix("native.") != Some(p.repo.as_str())
             || p.repo_id == 0
             || p.repo_id == HUB_REPO_ID
-            || builtin.contains(&p.id)
+            || installed.contains(&p.id)
+            || builtin
+                .iter()
+                .any(|product| product.get("id").and_then(|s| s.as_str()) == Some(p.id.as_str()))
             || !ids.insert(&p.id)
             || !repos.insert(p.repo_id)
             || !label(&p.name, 32)
@@ -257,7 +263,9 @@ mod tests {
             bad["components"][0][k] = v;
             assert!(get(&bad, None).is_none(), "{k}");
         }
-        for name in ["path", "hub", "shell", "com1", "sdk"] {
+        for name in [
+            "path", "hub", "shell", "term", "note", "task", "com1", "sdk",
+        ] {
             let mut b = good.clone();
             b["components"][0]["id"] = json!(format!("native.{name}"));
             b["components"][0]["repo"] = json!(name);
