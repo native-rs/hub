@@ -1,0 +1,23 @@
+name: Live released companions through stock Hub 0.6.10
+on:
+  push:
+    branches: ['qa/live-companion-012-hub0610']
+permissions: { contents: read }
+jobs:
+  public-update:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Use actual public Hub app and GitHub feed, no supplied token or build
+        shell: pwsh
+        run: ./qa/live-companion-012.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: released-hub-0610-real-companion-012-update
+          path: ${{ runner.temp }}/live-companion-hub-proof/
+          retention-days: 7
+          if-no-files-found: warn
