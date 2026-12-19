@@ -37,6 +37,22 @@ jobs:
           if ((Get-FileHash $package -Algorithm SHA256).Hash -ne '5ec47343a6de262a6fa92d21bd74bac061063fe49ac1d8e8d981366d6eaded81') { throw 'Unexpected Run fixture' }
           cargo test --locked real_run_sdk_cleanup_then_explicit_reinstall -- --ignored --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Remove genuine registered Inno and NSIS installations without affecting other data
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixtures=@(
+            @('https://github.com/native-rs/flow/releases/download/v0.3.5/Flow-Setup-0.3.5-x64.exe','hub-qa-inno-flow.exe','9f7ed6cb7732208442e45754f13cd592ad52acf5207b560c4e1167a52ed84623'),
+            @('https://github.com/native-rs/run/releases/download/v0.2.0/Run-Preview-Setup-0.2.0-x64.exe','hub-qa-nsis-run.exe','f1175b841e39b190cdc14f0158a590db3af989a3b16ec1cdf8cc7917ecf9bcad')
+          )
+          foreach($fixture in $fixtures){
+            $file=Join-Path $env:RUNNER_TEMP $fixture[1]
+            Invoke-WebRequest -Uri $fixture[0] -OutFile $file -MaximumRetryCount 2 -TimeoutSec 120
+            if((Get-FileHash -LiteralPath $file).Hash -ine $fixture[2]){throw 'Wrong public fixture'}
+          }
+          cargo test --locked real_inno_and_nsis_registered_cmds_preserve_nonparticipants -- --ignored --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify the public Hub feed and anonymous installer download
         run: cargo test --locked probe_release_endpoint -- --ignored --nocapture
       - run: cargo build --release --locked
