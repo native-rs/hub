@@ -1,0 +1,44 @@
+name: Public Hub 0.6.14 actual Srez 0.1.26 update and live ACK
+on:
+  push:
+    branches: [qa/public-hub-srez-0126-verification]
+permissions: { contents: read }
+jobs:
+  public-srez:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [upgrade-opted-in, upgrade-default, fresh]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Use only exact public installed Hub and Srez through actual UI
+        shell: pwsh
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/test-public-hub-srez-0126.ps1 -Scenario $env:SCENARIO
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: public-srez-${{ matrix.scenario }}
+          path: public-srez-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  actual-status:
+    needs: public-srez
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { pattern: public-srez-*, path: screens }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/verify-public-srez-ack.py screens
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: exact-public-0126-ui-statuses, path: screens/verification/ }
