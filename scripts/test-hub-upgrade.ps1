@@ -212,7 +212,7 @@ public sealed class HubOriginalWatch : IDisposable {
     Assert-Snapshot $exact (Snapshot-Hub) "original-restored-$Baseline"
 }
 
-# The two immediately preceding production releases must survive failed same-family
+# The preceding production releases must survive failed same-family
 # attempts before the normal update. An open read handle on the exact owned
 # payload denies replacement. Do not kill processes, delete files or move roots.
 if ($Baseline -in @('preview-0611','preview-0612','inno-0611','inno-0612','preview-0613','inno-0613')) {
