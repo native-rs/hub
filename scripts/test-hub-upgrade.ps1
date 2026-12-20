@@ -168,11 +168,16 @@ if ($Baseline -in @('preview-0611','preview-0612','inno-0611','inno-0612')) {
     $exact=Snapshot-Hub
     $hold=[IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try {
-        $p=Start-Process $newSetup -ArgumentList $flags -PassThru
+        $lockLog=Join-Path $env:RUNNER_TEMP 'hub-locked-payload.log'
+        $lockFlags=if($inno){$flags+' /LOG="'+$lockLog+'"'}else{$flags}
+        $p=Start-Process $newSetup -ArgumentList $lockFlags -PassThru
         try {
             $null=$p.Handle
             if(!$p.WaitForExit(120000) -or $p.ExitCode -eq 0){throw "Installer did not reject locked owned Hub payload: $Baseline"}
             Write-Host "Rejected locked $Baseline update with exit $($p.ExitCode)"
+            if($inno -and ($p.ExitCode -ne 7 -or !(Select-String -LiteralPath $lockLog -SimpleMatch 'Hub update refused before writes: existing executable unavailable' -Quiet))){
+                throw 'Expected a definite preinstallation refusal without shutting down the holder'
+            }
         } finally { $p.Dispose() }
     } finally { $hold.Dispose() }
     if ((Snapshot-Hub) -cne $exact) {throw "Rollback changed old files, registration, shortcut, profile or marker: $Baseline"}
