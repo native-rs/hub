@@ -4,25 +4,16 @@ on:
     branches: [qa/public-hub-srez-0126-verification]
 permissions: { contents: read }
 jobs:
-  previous-ocr:
-    runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/download-artifact@v6
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50645144258
-          name: public-srez-upgrade-default
-          path: previous-ui
-      - run: cat previous-ui/last-ocr.json
   public-receipt:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
-      - name: Independently read official GitHub release metadata without credentials
+      - name: Independently compare official release identities (only this metadata job has an API credential)
         shell: pwsh
+        env:
+          QA_METADATA_TOKEN: ${{ github.token }}
         run: ./scripts/test-public-srez-identity.ps1
       - uses: actions/upload-artifact@v5
         with: { name: exact-public-receipt, path: public-receipt.json }

@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)][ValidateSet('upgrade-opted-in','upgrade-default','fresh')][string]$Scenario)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_REF -cne 'refs/heads/qa/public-hub-srez-0126-verification'){throw 'Only permitted on the isolated hosted runner'}
-foreach($token in 'GH_TOKEN','GITHUB_TOKEN','NATIVE_GITHUB_TOKEN'){if([Environment]::GetEnvironmentVariable($token)){throw 'Must test the public client without credentials'}}
+foreach($token in 'GH_TOKEN','GITHUB_TOKEN','NATIVE_GITHUB_TOKEN','QA_METADATA_TOKEN'){if([Environment]::GetEnvironmentVariable($token)){throw 'Must test the public client without credentials'}}
 $out=(New-Item -ItemType Directory -Force 'public-srez-evidence').FullName
 $work=(New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'released-srez')).FullName
 $native=Join-Path $env:LOCALAPPDATA 'native'
