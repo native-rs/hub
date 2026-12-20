@@ -40,6 +40,8 @@ pub struct Online {
     cancel: Arc<AtomicBool>,
     ready: Option<Ready>,
     installing: Option<Ready>,
+    // Captured immediately before launching a batch update; never trust a replacement marker.
+    batch_start: Option<BatchStart>,
     /// "Обновить всё": what is still to be installed, the one in work first.
     queue: VecDeque<String>,
     total: usize,
@@ -91,6 +93,7 @@ impl Online {
             cancel: Arc::new(AtomicBool::new(false)),
             ready: None,
             installing: None,
+            batch_start: None,
             queue: VecDeque::new(),
             total: 0,
             done: 0,
@@ -164,14 +167,26 @@ impl Online {
         self.ready = None;
     }
     /// The installer of the queue's first application has ended.
-    pub fn installed(&mut self, ok: bool) {
-        self.installing = None;
-        match self.queue.pop_front() {
-            Some(_) if ok => self.done += 1,
-            Some(id) => {
-                self.failures.insert(id, "Установка не завершилась");
-            }
-            None => {}
+    pub fn installed(&mut self, c: &Catalog, ok: bool) {
+        let ready = self.installing.take();
+        let start = self.batch_start.take();
+        let Some(id) = self.queue.pop_front() else { return };
+        if !ok {
+            self.failures.insert(id, "Установка не завершилась");
+            return;
+        }
+        let verified = start.zip(ready).is_some_and(|(start, ready)| {
+            if id != ready.offer.target.id { return false; }
+            let Some(app) = c.find(&id) else { return false };
+            if !app.executable.is_file() { return false; }
+            let target = versions::target(c, &id);
+            let pe = start.check_pe.then(|| versions::file_version(&app.executable)).flatten();
+            start.confirmed(&ready.offer, &app.executable, target.as_ref(), pe.as_deref())
+        });
+        if verified {
+            self.done += 1;
+        } else {
+            self.failures.insert(id, "Мастер завершился, но новая версия не подтверждена");
         }
     }
     /// How "Обновить всё" ended, once: (installed, asked for).
@@ -382,6 +397,15 @@ impl Online {
         if quiet && !closes_application(&path) && c.find(id).is_some_and(|app| in_use(&app.executable)) {
             return Err("Закрой приложение и повтори обновление");
         }
+        let batch_start = if quiet {
+            let app = c.find(id).ok_or("Установка изменилась. Проверь обновления заново.")?;
+            Some(BatchStart {
+                check_pe: versions::file_version(&app.executable).as_deref() == Some(o.target.version.as_str()),
+                executable: app.executable,
+            })
+        } else {
+            None
+        };
         let mut installer = Command::new(path);
         if quiet {
             installer.args(QUIET);
@@ -395,6 +419,7 @@ impl Online {
             let _ = ready.dir.keep();
         } else {
             self.installing = Some(ready);
+            self.batch_start = batch_start;
         }
         Ok(child)
     }
@@ -423,6 +448,19 @@ fn closes_application(installer: &std::path::Path) -> bool {
 fn in_use(executable: &std::path::Path) -> bool {
     executable.is_file() && std::fs::OpenOptions::new().write(true).open(executable).is_err()
 }
+struct BatchStart {
+    executable: PathBuf,
+    // Some historical applications do not version their PE. Only use this as a witness
+    // when it agreed with the original registered version before starting the update.
+    check_pe: bool,
+}
+impl BatchStart {
+    fn confirmed(&self, offer: &Offer, exe: &std::path::Path, target: Option<&crate::releases::Target>, pe: Option<&str>) -> bool {
+        exe == self.executable.as_path()
+            && target.is_some_and(|t| t.id == offer.target.id && t.channel == offer.target.channel && t.version == offer.version)
+            && (!self.check_pe || pe == Some(offer.version.as_str()))
+    }
+}
 fn batchable(id: &str, o: &Offer) -> bool {
     !matches!(id, "native.hub" | "native.shell") && !o.fresh && !o.migration
 }
@@ -433,6 +471,49 @@ mod tests {
     use super::*;
     use crate::releases::{Channel, Target};
 
+    #[test]
+    fn batch_exit_zero_is_not_proof_of_an_in_place_update() {
+        let original = Target { id: "native.pack".into(), version: "0.3.2".into(), channel: Channel::Preview };
+        let offer = crate::releases::test_pack_offer(original.clone());
+        let target = Target { version: offer.version.clone(), ..original.clone() };
+        let exe = std::path::Path::new(r"C:\Programs\Pack\Pack.exe");
+        let mut start = BatchStart { executable: exe.to_owned(), check_pe: true };
+        assert!(start.confirmed(&offer, exe, Some(&target), Some("0.3.3")));
+        assert!(!start.confirmed(&offer, exe, Some(&original), Some("0.3.2")));
+        assert!(!start.confirmed(&offer, exe, Some(&target), Some("0.3.2")));
+        assert!(!start.confirmed(&offer, exe, Some(&target), None));
+        assert!(!start.confirmed(&offer, exe, None, Some("0.3.3")));
+        assert!(!start.confirmed(&offer, std::path::Path::new(r"C:\Other\Pack.exe"), Some(&target), Some("0.3.3")));
+        let other_family = Target { channel: Channel::Stable, ..target.clone() };
+        assert!(!start.confirmed(&offer, exe, Some(&other_family), Some("0.3.3")));
+        let other_id = Target { id: "native.find".into(), ..target.clone() };
+        assert!(!start.confirmed(&offer, exe, Some(&other_id), Some("0.3.3")));
+        start.check_pe = false;
+        assert!(start.confirmed(&offer, exe, Some(&target), None));
+        assert!(!start.confirmed(&offer, exe, Some(&original), None));
+    }
+    #[test]
+    #[ignore = "requires official Peek 0.1.1 installed on a disposable Windows runner"]
+    fn batch_exit_zero_on_unchanged_real_install_is_not_success() {
+        let c = Catalog::current().unwrap();
+        let id = "native.peek";
+        let target = versions::target(&c, id).unwrap();
+        assert_eq!(target.version, "0.1.1");
+        let exe = c.find(id).unwrap().executable;
+        assert_eq!(versions::file_version(&exe).as_deref(), Some("0.1.1"));
+        let mut offer = crate::releases::test_pack_offer(target);
+        offer.version = "0.1.2".into();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut online = Online::new(tmp.path().join("updates"));
+        online.queue.push_back(id.to_owned());
+        online.total = 1;
+        online.installing = Some(Ready { offer, dir: tempfile::tempdir_in(tmp.path()).unwrap() });
+        online.batch_start = Some(BatchStart { executable: exe, check_pe: true });
+        online.installed(&c, true); // Simulate only the child's exit; actual on-disk installation is untouched.
+        assert_eq!(online.outcome(), Some((0, 1)));
+        assert_eq!(online.failures.get(id).copied(), Some("Мастер завершился, но новая версия не подтверждена"));
+        assert_eq!(versions::target(&c, id).unwrap().version, "0.1.1");
+    }
     #[test]
     fn refresh_retains_previous_snapshot_but_blocks_actions_until_result() {
         let temp = tempfile::tempdir().unwrap();

@@ -70,7 +70,7 @@ function Open-InstalledHubLink([string]$ExpectedExe,[string]$Out) {
     $null=Get-HubOrigin $handle
     return $handle
 }
-function Invoke-HubLinkMenu($Hub,[ValidateSet('native.clip','native.srez')][string]$Id,[bool]$Enable,[string]$Label) {
+function Invoke-HubLinkMenu($Hub,[ValidateSet('native.clip','native.srez','native.peek')][string]$Id,[bool]$Enable,[string]$Label) {
     $flag=Join-Path $env:LOCALAPPDATA "native/components/$Id.off"
     if ((Test-Path -LiteralPath $flag -PathType Leaf) -ne $Enable) { throw 'Fixture requires an actual state transition' }
     Focus-HubLink $Hub
