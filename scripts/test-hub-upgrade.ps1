@@ -131,6 +131,24 @@ function Snapshot-Hub {
     foreach($name in ($key.GetValueNames()|Sort-Object)){ $values[$name]=@($key.GetValueKind($name).ToString(),$key.GetValue($name)) }
     [ordered]@{files=$all;arp=$values;lnk=(Get-FileHash $before.Link).Hash;profile=(Get-FileHash $prefs).Hash;marker=(Get-FileHash $marker).Hash}|ConvertTo-Json -Depth 6 -Compress
 }
+function Assert-Snapshot([string]$Expected,[string]$Actual,[string]$Phase) {
+    if($Actual -ceq $Expected){return}
+    $left=$Expected|ConvertFrom-Json -AsHashtable
+    $right=$Actual|ConvertFrom-Json -AsHashtable
+    foreach($name in 'lnk','profile','marker'){
+        if($right[$name] -cne $left[$name]){Write-Host "CHANGED $Phase / $name : $($left[$name]) -> $($right[$name])"}
+    }
+    foreach($section in 'files','arp'){
+        $names=@(@($left[$section].Keys) + @($right[$section].Keys) | Sort-Object -Unique)
+        foreach($name in $names){
+            $old=$left[$section][$name]|ConvertTo-Json -Depth 6 -Compress
+            $newValue=$right[$section][$name]|ConvertTo-Json -Depth 6 -Compress
+            if($old -cne $newValue){Write-Host "CHANGED $Phase / $section / $name : $old -> $newValue"}
+        }
+    }
+    # The original whole-snapshot equality remains the acceptance criterion.
+    throw "Exact original changed: $Phase"
+}
 function Reject-Upgrade {
     $p=Start-Process $newSetup -ArgumentList $flags -PassThru
     try{$null=$p.Handle;if(!$p.WaitForExit(90000) -or $p.ExitCode -ne 1){throw 'Expected definite refusal with exit 1'}}finally{$p.Dispose()}
@@ -149,37 +167,49 @@ if ($Baseline -like 'nsis-*') {
     $oldCache=@(Read-HistoricalCache $cache)
     $expectedCount=if($Baseline -eq 'nsis-063'){0}else{9}
     if($oldCache.Count -ne $expectedCount){throw 'Unexpected original cache'}
-    $snapdir=New-Item -ItemType Directory -Force (Join-Path $PWD 'original-rollback-state')
     $exact=Snapshot-Hub
-    [IO.File]::WriteAllText((Join-Path $snapdir 't0.json'),$exact)
-    Start-Sleep -Milliseconds 400
-    [IO.File]::WriteAllText((Join-Path $snapdir 't1-before-lock.json'),(Snapshot-Hub))
-    $hold=[IO.File]::Open((Join-Path $oldDir 'Uninstall.exe'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-    try{
-       [IO.File]::WriteAllText((Join-Path $snapdir 't2-lock-before-attempt.json'),(Snapshot-Hub))
-       Reject-Upgrade
-       [IO.File]::WriteAllText((Join-Path $snapdir 't3-lock-after-refusal.json'),(Snapshot-Hub))
-    }finally{$hold.Dispose()}
-    $post=Snapshot-Hub
-    [IO.File]::WriteAllText((Join-Path $snapdir 't4-unlocked.json'),$post)
-    if($post -cne $exact){
-      $b=$exact|ConvertFrom-Json -AsHashtable
-      $a=$post|ConvertFrom-Json -AsHashtable
-      foreach($n in 'lnk','profile','marker'){if($a[$n] -ne $b[$n]){Write-Host "CHANGED $n $($b[$n]) -> $($a[$n])"}}
-      foreach($family in 'files','arp'){foreach($name in @(($b[$family].Keys + $a[$family].Keys) | Sort-Object -Unique)){
-        $x=$a[$family][$name]|ConvertTo-Json -Depth 6 -Compress;$y=$b[$family][$name]|ConvertTo-Json -Depth 6 -Compress
-        if($x -cne $y){Write-Host "CHANGED $family / $name : $y -> $x"}
-      }}
-      throw 'Locked original changed; compare bounded synthetic snapshots'
+    # Catch a move followed by restoration as well as an altered final state.
+    # Do not watch/inspect anything beyond this known disposable fixture folder.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+public sealed class HubOriginalWatch : IDisposable {
+ readonly FileSystemWatcher watch; readonly ConcurrentQueue<string> moves=new ConcurrentQueue<string>();
+ static bool IsOwned(string name) {return String.Equals(name,"Hub.exe",StringComparison.OrdinalIgnoreCase) || String.Equals(name,"gpui-apache.txt",StringComparison.OrdinalIgnoreCase) || String.Equals(name,"Uninstall.exe",StringComparison.OrdinalIgnoreCase);}
+ public HubOriginalWatch(string dir) {
+  watch=new FileSystemWatcher(dir);watch.IncludeSubdirectories=false;watch.NotifyFilter=NotifyFilters.FileName;
+  watch.Deleted+=(s,e)=>{if(IsOwned(e.Name))moves.Enqueue("delete "+e.Name);};
+  watch.Created+=(s,e)=>{if(IsOwned(e.Name))moves.Enqueue("create "+e.Name);};
+  watch.Renamed+=(s,e)=>{if(IsOwned(e.OldName)||IsOwned(e.Name))moves.Enqueue("rename "+e.OldName+" to "+e.Name);};
+  watch.Error+=(s,e)=>moves.Enqueue("watch error");
+  watch.EnableRaisingEvents=true;
+ }
+ public string[] Events(){return moves.ToArray();}
+ public void Dispose(){watch.Dispose();}
+}
+'@
+    $trials=if($Baseline -ceq 'nsis-061'){3}else{1}
+    foreach($n in 1..$trials){
+        $watch=[HubOriginalWatch]::new($oldDir)
+        try{
+            $hold=[IO.File]::Open((Join-Path $oldDir 'Uninstall.exe'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+            try{Reject-Upgrade}finally{$hold.Dispose()}
+            Start-Sleep -Milliseconds 300
+            $moves=@($watch.Events())
+        }finally{$watch.Dispose()}
+        Assert-Snapshot $exact (Snapshot-Hub) "locked-$Baseline-pass-$n"
+        if($moves.Count){Write-Host "ORIGINAL PACKAGE MOVED BEFORE REFUSAL: $($moves -join '; ')";throw "Original file name changed while locked: $($moves -join '; ')"}
+        Write-Host "PASS lock preflight $Baseline ($n/$trials): no original file moved; exact files, ARP, shortcut, marker and preferences unchanged."
     }
     $notice=Join-Path $oldDir 'gpui-apache.txt'
     $origin=[IO.File]::ReadAllBytes($notice)
     try {
         [IO.File]::AppendAllText($notice,'modified fixture')
         $changed=Snapshot-Hub;Reject-Upgrade
-        if((Snapshot-Hub) -cne $changed){throw 'Modified original changed after refusal'}
+        Assert-Snapshot $changed (Snapshot-Hub) "modified-origin-$Baseline"
     } finally { [IO.File]::WriteAllBytes($notice,$origin) }
-    if ((Snapshot-Hub) -cne $exact){throw 'Could not restore isolated original exactly'}
+    Assert-Snapshot $exact (Snapshot-Hub) "original-restored-$Baseline"
 }
 
 # The two immediately preceding production releases must survive failed same-family
@@ -201,7 +231,7 @@ if ($Baseline -in @('preview-0611','preview-0612','inno-0611','inno-0612','previ
             }
         } finally { $p.Dispose() }
     } finally { $hold.Dispose() }
-    if ((Snapshot-Hub) -cne $exact) {throw "Rollback changed old files, registration, shortcut, profile or marker: $Baseline"}
+    Assert-Snapshot $exact (Snapshot-Hub) "same-family-refusal-$Baseline"
     $null=Assert-Installation $old
     Assert-UserState
 }
