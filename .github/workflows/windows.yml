@@ -304,7 +304,8 @@ jobs:
           OWNER: ${{ matrix.provider }}
           HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
         run: |
-          $p=(Get-Item -LiteralPath 'candidate/Hub-Setup-0.6.12-x64.exe').FullName
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          $p=(Get-Item -LiteralPath "candidate/Hub-Setup-$version-x64.exe").FullName
           pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $p -HubBinarySha $env:HUB_BINARY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v5
