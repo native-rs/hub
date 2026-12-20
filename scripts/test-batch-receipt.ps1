@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$HubSetup, [Parameter(Mandatory)][string]$Hu
       [Parameter(Mandatory)][string]$Tests, [Parameter(Mandatory)][string]$HubVersion)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or !$env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-   $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_EVENT_NAME -cne 'pull_request' -or ![Environment]::UserInteractive) {
+   $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or !(($env:GITHUB_EVENT_NAME -ceq 'pull_request') -or ($env:GITHUB_REF -ceq 'refs/heads/main' -and $env:GITHUB_EVENT_NAME -in @('push','workflow_dispatch'))) -or ![Environment]::UserInteractive) {
     throw 'Only the disposable hosted Windows keyboard/UI fixture is allowed.'
 }
 foreach($v in 'GH_TOKEN','GITHUB_TOKEN','NATIVE_GITHUB_TOKEN') {
