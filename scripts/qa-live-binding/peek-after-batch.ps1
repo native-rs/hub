@@ -42,14 +42,41 @@ function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence) {
                     $root=$a::FromHandle($h)
                     $local=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$group)|Where-Object {$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Group -and !$_.Current.IsOffscreen})
                     $ok=$local.Count -gt 0
-                } else {$ok=$providers.Count -eq 1}
+                } elseif ($providers.Count -eq 1) {
+                    # GPUI can own a transient top-level HWND before its real Peek window
+                    # opens. A nonzero Process.MainWindowHandle alone is not readiness.
+                    $provider=$providers[0]
+                    $top=$a::FromHandle($provider.MainWindowHandle)
+                    $ok=$top.Current.ProcessId -eq $provider.Id -and
+                        $top.Current.Name -ceq 'Peek' -and !$top.Current.IsOffscreen -and
+                        $top.Current.BoundingRectangle.Width -ge 600 -and
+                        $top.Current.BoundingRectangle.Height -ge 300
+                }
                 if(!$ok){Start-Sleep -Milliseconds 180}
             } until($ok -or [DateTime]::UtcNow -gt $until)
             if(!$ok){throw "Published Path command did not resolve correctly: $mode"}
             $screen=[Windows.Forms.Screen]::PrimaryScreen.Bounds
             $img=[Drawing.Bitmap]::new($screen.Width,$screen.Height);$g=[Drawing.Graphics]::FromImage($img)
             try {$g.CopyFromScreen($screen.Location,[Drawing.Point]::Empty,$screen.Size);$img.Save((Join-Path $Evidence "path-peek-$mode.png"))}finally{$g.Dispose();$img.Dispose()}
-            if ($mode -eq 'enabled') {[void]$providers[0].CloseMainWindow();if(!$providers[0].WaitForExit(5500)){throw 'Cannot close known provider'}}
+            if ($mode -eq 'enabled') {
+                $provider=$providers[0]
+                $provider.Refresh(); $ph=$provider.MainWindowHandle
+                $win=$a::FromHandle($ph)
+                if($provider.Path -ine $PeekExe -or $provider.SessionId -ne $p.SessionId -or
+                   $win.Current.ProcessId -ne $provider.Id -or $win.Current.Name -cne 'Peek' -or
+                   $win.Current.IsOffscreen){throw 'Peek ownership or window changed before close'}
+                [void]$keys.AppActivate($provider.Id)
+                [void][NativeHubLinkQa]::SetForegroundWindow($ph)
+                Wait-ForHubUi { [NativeHubLinkQa]::GetForegroundWindow() -eq $ph } 'Expected installed Peek window in foreground'
+                # Close via the normal user action, not the cached main window selected
+                # by CloseMainWindow() while the provider was still starting.
+                $keys.SendKeys('%{F4}')
+                if(!$provider.WaitForExit(5500)){
+                    $provider.Refresh()
+                    throw "Foreground Peek did not exit after Alt+F4: pid=$($provider.Id), hwnd=$ph, current=$($provider.MainWindowHandle), title=$($provider.MainWindowTitle), responding=$($provider.Responding)"
+                }
+                Write-Host "Confirmed: exact Peek PID $($provider.Id) closed through its own window after the Path action"
+            }
             if ((Get-Process -Name Shell -ErrorAction SilentlyContinue)) {throw 'Unexpected Shell dependency'}
         } finally {
             if (!$p.HasExited) { [void]$p.CloseMainWindow(); [void]$p.WaitForExit(5000) }
