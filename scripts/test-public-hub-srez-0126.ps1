@@ -260,9 +260,9 @@ do {
  $json=(& powershell.exe -NoProfile -File ./scripts/qa-ocr-words.ps1 $file)|Out-String
  if($LASTEXITCODE){throw 'System OCR unavailable; do not click'}
  $words=@($json|ConvertFrom-Json);$words|ConvertTo-Json -Depth 3|Set-Content (Join-Path $out 'last-ocr.json')
- $oldExpression='^0[.,][1Il][.,]25$'
- $before=@($words|Where-Object {$_.text -match $oldExpression -and $_.x -gt 480 -and $_.x -lt 860})
- $after=@($words|Where-Object {$_.text -match '^0[.,][1Il][.,]26$' -and $_.x -gt 480 -and $_.x -lt 860})
+ $oldExpression='^0[.,][1Il][.,]?25$' # WinRT OCR merges the second dot on the muted 0.1.25 label at 96 DPI.
+ $before=@($words|Where-Object {$_.text -match $oldExpression -and $_.x -gt 655 -and $_.x -lt 715})
+ $after=@($words|Where-Object {$_.text -match '^0[.,][1Il][.,]26$' -and $_.x -gt 720 -and $_.x -lt 780})
  if($before.Count -eq 1 -and $after.Count -eq 1 -and [Math]::Abs($before[0].y-$after[0].y) -le 8){
   $y=$after[0].y+$after[0].h/2
   $action=@($words|Where-Object {$_.x -gt 820 -and $_.x -lt 965 -and [Math]::Abs(($_.y+$_.h/2)-$y) -le 8})
