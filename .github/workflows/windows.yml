@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 4b730a282e1e55f16ee85f34ea22d9a955b3e771
+  NATIVE_SETUP_REV: d580119c294961e09696c05cf35682933d914d18
 jobs:
   desktop:
     outputs:
