@@ -232,12 +232,6 @@ public static class HubUi {
 '@
 [void][HubUi]::SetProcessDPIAware()
 
-Start-Process $link[0].FullName
-$end=[DateTime]::UtcNow.AddSeconds(35)
-do {Start-Sleep -Milliseconds 400; $app=Get-Process Hub -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq $exe -and $_.MainWindowHandle -and $_.MainWindowTitle -eq 'native. / Hub'}}until($app -or [DateTime]::UtcNow -gt $end)
-if (!$app) {throw 'Released Hub did not open'}
-$h=$app.MainWindowHandle
-[void][HubUi]::ShowWindow($h,3); [void]$shell.AppActivate($app.Id); [void][HubUi]::SetForegroundWindow($h)
 function Frame {
  $r=New-Object HubUi+Rect; $origin=New-Object HubUi+Point
  if (![HubUi]::GetClientRect($h,[ref]$r) -or ![HubUi]::ClientToScreen($h,[ref]$origin) -or
@@ -257,7 +251,7 @@ function Press([int]$x,[int]$y){
 
 Start-Sleep -Milliseconds 800
 $shell.SendKeys('^4');Start-Sleep -Milliseconds 300;$shell.SendKeys('{F5}');Start-Sleep -Milliseconds 300;$shell.SendKeys('^f');Start-Sleep -Milliseconds 250;$shell.SendKeys('native.srez')
-# Only Hub and Srez are installed.. Restrict a screenshot-derived pointer event to the line that
+# Only Hub and Srez are installed. Restrict a screenshot-derived pointer event to the line that
 # visibly contains both published versions, and never guess a version, package, or dialog.
 $until=[DateTime]::UtcNow.AddSeconds(115);$cy=$null
 do {
@@ -322,7 +316,7 @@ do{
  $pss=@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($hubProc.Id)"|Where-Object {$_.ExecutablePath -and $_.ExecutablePath -ieq $staged.FullName})
  if($pss.Count -eq 1){$rootPid=[int]$pss[0].ProcessId}else{Start-Sleep -Milliseconds 150}
 }until($rootPid -or [DateTime]::UtcNow -gt $until)
-if(!$rootPid){throw 'Old Hub did not launch the exact staged installer after its on-screen confirmation'}
+if(!$rootPid){throw 'Published Hub did not launch the exact staged Srez installer after its on-screen confirmation'}
 if($hubProc.HasExited){throw 'Hub exited while updating a different component'}
 $stepLog=[Collections.Generic.List[string]]::new()
 $ids=[Collections.Generic.HashSet[int]]::new();[void]$ids.Add($rootPid)
@@ -370,7 +364,7 @@ do {
   if(!$seen.ContainsKey($key) -or ([DateTime]::UtcNow-$seen[$key]).TotalSeconds -gt 3){
    if($clicks -gt 12){throw 'Wizard failed to advance within bounded number of UI actions'}
    if(![KnownWizard]::Invoke($w.button)){throw 'Wizard button ceased to belong to known process'}
-   $seen[$key]=[DateTime]::UtcNow;$clicks++;$stepLog.Add("$($w.button.Class):$($w.label)");Write-Host "Actual installer click $($w.label)"
+   $seen[$key]=[DateTime]::UtcNow;$clicks++;$stepLog.Add("$($w.button.Class):$($w.label)");Write-Host "Actual Srez installer click $($w.label)"
   }
  }elseif($wanted.Count -gt 1){throw "Ambiguous actual wizard commands: $($wanted.label -join ', ')"}
  Start-Sleep -Milliseconds 350
@@ -389,7 +383,7 @@ if(!$done -or !$clicks){throw "Known graphical installer did not finish via its 
  $form.Show()
  [Windows.Forms.Application]::DoEvents()
  Settings
- if((Choice) -ne $wantedConsent){throw 'Original Windows shortcut consent did not survive update'}
+ if([bool](Choice) -ne $wantedConsent){throw 'Original Windows shortcut consent did not survive update'}
  $ownerPid=$app.Id
  $exeNow=(Get-CimInstance Win32_Process -Filter "ProcessId=$ownerPid").ExecutablePath
  if($exeNow -ine ($exe -replace '/','\') -or (Get-FileHash $exeNow).Hash -ine $new.exe_sha256){throw 'Wrong running provider; does not prove a live acknowledgement'}
