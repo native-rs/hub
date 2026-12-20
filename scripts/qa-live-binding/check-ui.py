@@ -21,9 +21,13 @@ old = {
     "02-older-routing-on": ("включена", "управляется в приложении"),
 }
 results = {}
-for provider in ("clip", "srez", "clip-old", "srez-old"):
+extra = {"stage-native": {**current, "05-rejected-owner-mismatch": ("состояние", "не подтверждено")},
+         "stage-msi": old, "stage-exe": old}
+providers = extra if sys.argv[2:] == ["--staged"] else {
+    k: (old if k.endswith("-old") else current) for k in ("clip", "srez", "clip-old", "srez-old")}
+for provider, phases in providers.items():
     directory = root / f"binding-ui-{provider}"
-    for phase, words in (old if provider.endswith("-old") else current).items():
+    for phase, words in phases.items():
         matches = list(directory.rglob(f"{phase}-status.png"))
         if len(matches) != 1:
             raise SystemExit(f"{provider}/{phase}: missing or duplicate actual screenshot")

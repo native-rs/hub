@@ -120,12 +120,19 @@ fn parse(s: &str) -> Option<Vec<Proof>> {
     if v.schema != "native.binding-authorization.v1"
         || v.bridge_rev != "9e259f8dda250699f5ff937f9549b802e9d83e2e"
         || v.sdk_rev != "20a032efec294e3efb025d9d46b6d5470c52b8b6"
-        || v.rows.len() > 2
+        || v.rows.len() > 4
         || !v.rows.iter().all(Proof::valid)
         || v.rows.iter().enumerate().any(|(i, a)| {
-            v.rows[..i]
-                .iter()
-                .any(|b| b.component == a.component || b.asset_id == a.asset_id)
+            let previous = &v.rows[..i];
+            previous.iter().filter(|b| b.component == a.component).count() >= 2
+                || previous.iter().any(|b| {
+                    b.asset_id == a.asset_id
+                        || b.release_id == a.release_id
+                        || (b.component == a.component
+                            && (b.tag == a.tag
+                                || b.exe_sha256 == a.exe_sha256
+                                || b.asset_sha256 == a.asset_sha256))
+                })
         })
     {
         return None;
@@ -133,8 +140,21 @@ fn parse(s: &str) -> Option<Vec<Proof>> {
     Some(v.rows)
 }
 
-fn approved(id: &str) -> Option<&'static Proof> {
-    APPROVED.iter().find(|r| r.component == id)
+// A non-match is exclusively an installed version outside this exact proof.
+// Never try another row after a failed ownership/receipt/file check. A returned
+// file guard lives until the original bounded request and its final checks end.
+#[cfg(any(windows, test))]
+fn checked_for<T, E>(
+    records: &[Proof],
+    id: &str,
+    check: impl FnMut(&Proof) -> Result<Option<T>, E>,
+) -> Result<Option<T>, E> {
+    records
+        .iter()
+        .filter(|p| p.component == id)
+        .map(check)
+        .find_map(Result::transpose)
+        .transpose()
 }
 
 fn message(enabled: bool, result: Outcome) -> &'static str {
@@ -161,7 +181,7 @@ pub(crate) fn set(
 ) -> std::io::Result<&'static str> {
     use native_bridge::integration_binding::synchronize;
     use std::io::ErrorKind;
-    let (Some(owner), Some(proof)) = (owner(id), approved(id)) else {
+    let Some(owner) = owner(id).filter(|_| APPROVED.iter().any(|r| r.component == id)) else {
         return super::perform(
             catalog,
             super::Command::Link {
@@ -186,7 +206,9 @@ pub(crate) fn set(
     let Some(app) = same_installation() else {
         return Ok(message(enabled, Outcome::Unconfirmed));
     };
-    match super::versions::checked_binding_owner(&app, proof) {
+    match checked_for(&APPROVED, id, |proof| {
+        super::versions::checked_binding_owner(&app, proof)
+    }) {
         Ok(None) => Ok(if enabled {
             "Связь включена. Системная клавиша управляется в приложении."
         } else {
@@ -232,9 +254,9 @@ mod tests {
         assert!(owner("native.shell").is_none());
     }
     #[test]
-    fn only_the_two_reviewed_first_party_records_can_enable_the_protocol() {
-        assert_eq!(approved("native.clip").unwrap().version(), "0.9.8");
-        assert_eq!(approved("native.srez").unwrap().version(), "0.1.25");
+    fn only_the_reviewed_first_party_records_can_enable_the_protocol() {
+        let live: Vec<_> = APPROVED.iter().map(|p| (p.component.as_str(), p.version())).collect();
+        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25"), ("native.srez", "0.1.26")]);
         for (old, new) in [
             ("native-rs/clip", "native-other/clip"),
             ("1491166455", "1491166456"),
@@ -245,5 +267,74 @@ mod tests {
         ] {
             assert!(parse(&TABLE.replace(old, new)).is_none());
         }
+    }
+
+    // Synthetic identity only inside tests; no new signer or release is approved.
+    fn synthetic(ordinal: u64) -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+        let mut row = v["rows"][1].clone();
+        row["tag"] = format!("v99.0.{ordinal}").into();
+        row["asset"] = format!("Srez-Preview-Setup-99.0.{ordinal}-x64.exe").into();
+        row["release_id"] = (100 + ordinal).into();
+        row["asset_id"] = (200 + ordinal).into();
+        row["asset_sha256"] = format!("{:064x}", 300 + ordinal).into();
+        row["exe_sha256"] = format!("{:064x}", 400 + ordinal).into();
+        row
+    }
+
+    fn with(rows: impl IntoIterator<Item = serde_json::Value>) -> Option<Vec<Proof>> {
+        let mut src: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+        let base = src["rows"].as_array_mut().unwrap();
+        base.retain(|p| p["component"] != "native.srez" || p["tag"] == "v0.1.25");
+        base.extend(rows);
+        parse(&src.to_string())
+    }
+
+    #[test]
+    fn exact_rollover_keeps_old_and_new_but_unknown_is_link_only() {
+        let mut rows = with([synthetic(1)]).unwrap();
+        for _ in 0..2 {
+            for (id, version, expected) in [
+                ("native.srez", "0.1.25", true),
+                ("native.srez", "99.0.1", true),
+                ("native.srez", "99.0.2", false),
+                ("native.clip", "0.9.8", true),
+                ("native.clip", "99.0.1", false),
+                ("native.shell", "99.0.1", false),
+            ] {
+                let found: Result<_, ()> = checked_for(&rows, id, |p| {
+                    assert_eq!(p.component.as_str(), id);
+                    Ok((p.version() == version).then_some(()))
+                });
+                assert_eq!(found, Ok(expected.then_some(())));
+            }
+            rows.reverse();
+        }
+    }
+
+    #[test]
+    fn no_fallback_after_identity_error_and_no_ambiguous_proofs() {
+        let rows = with([synthetic(1)]).unwrap();
+        let mut attempts = 0;
+        let result: Result<Option<()>, _> = checked_for(&rows, "native.srez", |_| {
+            attempts += 1;
+            Err("invalid registration, receipt or content")
+        });
+        assert_eq!(attempts, 1);
+        assert!(result.is_err());
+
+        let original: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+        for field in ["tag", "asset_id", "release_id", "asset_sha256", "exe_sha256"] {
+            let mut third = synthetic(1);
+            third[field] = original["rows"][1][field].clone();
+            if field == "tag" {
+                third["asset"] = original["rows"][1]["asset"].clone();
+            }
+            assert!(with([third]).is_none(), "{field}");
+        }
+        let mut cross_owner = synthetic(1);
+        cross_owner["asset_id"] = original["rows"][0]["asset_id"].clone();
+        assert!(with([cross_owner]).is_none());
+        assert!(with([synthetic(1), synthetic(2)]).is_none());
     }
 }

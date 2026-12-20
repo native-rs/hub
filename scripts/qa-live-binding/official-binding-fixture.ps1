@@ -1,13 +1,18 @@
 param([Parameter(Mandatory)][ValidateSet('clip','srez','clip-old','srez-old')][string]$Provider,
       [Parameter(Mandatory)][string]$HubSetup,
+      [ValidatePattern('^v\d+\.\d+\.\d+$')][string]$ReviewedTag,
       [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$HubBinarySha)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_ACTIONS -cne 'true'){throw 'Only permitted on the isolated hosted runner'}
 $setup=(Resolve-Path -LiteralPath $HubSetup).Path
 $table=Get-Content assets/runtime-binding.v1.json -Raw | ConvertFrom-Json
 $tool=$Provider.Split('-')[0]
-$binding=@($table.rows|Where-Object component -ceq "native.$tool")
-if($binding.Count -ne 1){throw 'Expected one known provider'}
+# Historical public versions stay fixed as real regressions, independent of row order.
+$baselineTag=if($tool -ceq 'clip'){'v0.9.8'}else{'v0.1.25'}
+if(!$ReviewedTag){ $ReviewedTag=$baselineTag }
+if($Provider.EndsWith('-old') -and $ReviewedTag -cne $baselineTag){throw 'Historical fixture identity is fixed'}
+$binding=@($table.rows|Where-Object { $_.component -ceq "native.$tool" -and $_.tag -ceq $ReviewedTag })
+if($binding.Count -ne 1){throw 'Expected exactly one reviewed owner and version'}
 $p=$binding[0]
 if(!$Provider.EndsWith('-old')){
     $repo=Invoke-RestMethod "https://api.github.com/repos/$($p.repo)" -TimeoutSec 30
