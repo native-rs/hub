@@ -8,6 +8,9 @@ raw, evidence = map(Path, sys.argv[1:])
 ROIS = {"mark_and_title": (16, 5, 194, 34), "navigation": (12, 88, 192, 530),
         "catalog_and_actions": (222, 90, 1006, 480)}
 
+# The 0.6.9 baseline is drawn in Segoe and the candidate in Inter: glyphs differ, the layout must not.
+GLYPHS = 0.05
+
 def img(name):
     p = (raw / (name + ".bgra")).read_bytes()
     if len(p) != 1024 * 720 * 4: raise ValueError("unexpected client size")
@@ -37,6 +40,6 @@ for v in ("released","candidate"):
 (evidence/"comparison.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
 print(json.dumps(result,indent=2))
 for key,value in result.items():
-    if "fraction" in value and value["fraction"]>0.003: raise SystemExit("Visible new difference: "+key)
+    if "fraction" in value and value["fraction"]>GLYPHS: raise SystemExit("Visible new difference: "+key)
     if key.endswith("enabled_vs_disabled") and value["different"]<40: raise SystemExit("Disabled fixture not visibly different: "+key)
     if key.endswith("theme_control") and value["different"]<10000: raise SystemExit("Independent themes not rendered: "+key)
