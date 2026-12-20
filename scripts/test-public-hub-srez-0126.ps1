@@ -27,10 +27,8 @@ if($old.Count -ne 1 -or $new.Count -ne 1){throw 'Missing reviewed release proven
 $old=$old[0];$new=$new[0]
 if($old.release_id -ne 488984907 -or $old.asset_id -ne 905470740 -or $old.asset_sha256 -cne '22c6bd08f4126dc5ebfb48a1509062ca7e8a325c345c0640dd0ac59f24b4f672' -or
    $new.release_id -ne 490083387 -or $new.asset_id -ne 910976015 -or $new.asset_sha256 -cne '0c13849d57fc374f4abb91d6716a009c241fb4003eea8e1f3bb312b12c4d5ace'){throw 'Wrong immutable Srez release target'}
-$repo=Invoke-RestMethod 'https://api.github.com/repos/native-rs/srez' -TimeoutSec 30
-if($repo.id -ne $new.repo_id -or $repo.full_name -cne 'native-rs/srez'){throw 'Wrong Srez repository'}
-$latest=Invoke-RestMethod 'https://api.github.com/repos/native-rs/srez/releases/latest' -TimeoutSec 30
-if($latest.id -ne $new.release_id -or $latest.tag_name -cne $new.tag){throw 'Staged or stale public Latest, not a genuine update test'}
+$facts=Get-Content 'public-receipt.json' -Raw | ConvertFrom-Json
+if($facts.srez_latest -ne 490083387 -or $facts.hub_release -ne 490148620){throw 'Independent public identity not recorded'}
 function Assert-PublicAsset($Release,[string]$Name,[long]$Id,[long]$Bytes,[string]$Pin) {
  $assets=@($Release.assets|Where-Object name -ceq $Name)
  if($assets.Count -ne 1 -or $assets[0].id -ne $Id -or $assets[0].size -ne $Bytes -or $assets[0].digest -cne "sha256:$Pin" -or $assets[0].state -cne 'uploaded'){throw "GitHub asset mismatch for $Name"}
@@ -46,11 +44,12 @@ function Assert-PublicSidecar($Release,[string]$Repo,[string]$Name,[string]$Pin)
  if($line -notmatch '^([a-fA-F0-9]{64})\s+\*?([^\/\\]+)$' -or $Matches[1] -ine $Pin -or $Matches[2] -cne $Name){throw "Sidecar does not identify $Name"}
 }
 function Test-SrezRelease($p){
- $rel=Invoke-RestMethod "https://api.github.com/repos/native-rs/srez/releases/tags/$($p.tag)" -TimeoutSec 30
- $commit=Invoke-RestMethod "https://api.github.com/repos/native-rs/srez/commits/$($p.tag)" -TimeoutSec 30
- if($rel.id -ne $p.release_id -or $rel.tag_name -cne $p.tag -or $rel.draft -or $rel.prerelease -or $commit.sha -cne $p.commit -or $p.family -cne 'native-setup'){throw 'Unexpected public Srez source/family'}
- $a=Assert-PublicAsset $rel $p.asset $p.asset_id $p.asset_bytes $p.asset_sha256
- Assert-PublicSidecar $rel 'native-rs/srez' $p.asset $p.asset_sha256
+ $key=$p.tag.Substring(1)
+ $r=$facts.srez.PSObject.Properties[$key].Value
+ if($r.id -ne $p.release_id -or $r.tag_name -cne $p.tag -or $r.commit -cne $p.commit -or $p.family -cne 'native-setup'){throw 'Unexpected independent Srez source/family'}
+ $a=Assert-PublicAsset $r $p.asset $p.asset_id $p.asset_bytes $p.asset_sha256
+ Assert-PublicSidecar $r 'native-rs/srez' $p.asset $p.asset_sha256
+ Write-Host "Verified independent official $($p.tag) sidecar/record: $($p.asset_id) $($p.asset_sha256) $($p.asset_bytes) bytes"
  $a
 }
 function Download-Exact($asset,[string]$Repo,[string]$Tag){
@@ -60,7 +59,7 @@ function Download-Exact($asset,[string]$Repo,[string]$Tag){
  $fname
 }
 $newInfo=Test-SrezRelease $new
-$hrel=Invoke-RestMethod 'https://api.github.com/repos/native-rs/hub/releases/latest' -TimeoutSec 30
+$hrel=$facts.hub
 $hPin='c68feae343dc6d381279f12a2d7200580669a47f94325c2743d0ca117d7014e2'
 $hName='Hub-Setup-0.6.14-x64.exe'
 if($hrel.id -ne 490148620 -or $hrel.tag_name -cne 'v0.6.14' -or $hrel.draft -or $hrel.prerelease -or $hrel.target_commitish -cne '2bb65d77b4a263356e3af1228b842482e7f99aac'){throw 'Not exact current public Hub'}
@@ -270,7 +269,8 @@ do {
   if($action.Count -eq 1){$cy=[int]$y;$cx=[int]($action[0].x+$action[0].w/2)}
  }
 }until($null -ne $cy -or [DateTime]::UtcNow -gt $until)
-if($null -eq $cy){throw 'No unambiguous Srez 0.1.25 → 0.1.26 row and download action visible; no click'}
+if($null -eq $cy){$words|Format-Table -Property text,x,y,w,h|Out-String|Write-Host;throw 'No unambiguous Srez 0.1.25 → 0.1.26 row and download action visible; no click'}
+Write-Host "Verified live public Srez row: $($before[0].text) -> $($after[0].text); $($action[0].text) at $cx,$cy"
 Press $cx $cy
 $updates=Join-Path (Split-Path $pref) 'updates'
 $until=[DateTime]::UtcNow.AddSeconds(100);$staged=$null
@@ -282,6 +282,7 @@ do {
 }until($staged -or [DateTime]::UtcNow -gt $until)
 Shot '02-downloaded'
 if(!$staged){throw 'No verified same-family installer in the actual Hub update directory'}
+Write-Host "Verified actual Hub-cached $($staged.Name) SHA-256 $newPin $newBytes bytes"
 $origin=[HubUi+Point]::new()
 if(![HubUi]::ClientToScreen($h,[ref]$origin) -or [HubUi]::GetForegroundWindow() -ne $h){throw 'Lost Hub before verifying row'}
 [void][HubUi]::SetCursorPos($origin.X+38,$origin.Y+32)
@@ -412,6 +413,9 @@ if(!$done -or !$clicks){throw "Known graphical installer did not finish via its 
    installer_buttons=@($stepLog); consent_preserved=$true; preexisting_consent=$wantedConsent; hub_restarted_provider=$false;
    user_data_retained=$true; arp_count=1; shell_required=$false; independent_capture_validated=$true}|ConvertTo-Json|Set-Content (Join-Path $out 'result.json')
  Write-Host "PASS released Hub/real Srez $Scenario : precise public package, original registration/path/settings, live owner, independent capture"
+}catch{
+ Write-Host $_.ScriptStackTrace
+ throw
 }finally{
  if($app -and !$app.HasExited){$app.Kill();$app.WaitForExit()}
  if($hubProc -and !$hubProc.HasExited){[void]$hubProc.CloseMainWindow()}

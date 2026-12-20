@@ -4,7 +4,30 @@ on:
     branches: [qa/public-hub-srez-0126-verification]
 permissions: { contents: read }
 jobs:
+  previous-ocr:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50645144258
+          name: public-srez-upgrade-default
+          path: previous-ui
+      - run: cat previous-ui/last-ocr.json
+  public-receipt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Independently read official GitHub release metadata without credentials
+        shell: pwsh
+        run: ./scripts/test-public-srez-identity.ps1
+      - uses: actions/upload-artifact@v5
+        with: { name: exact-public-receipt, path: public-receipt.json }
   public-srez:
+    needs: public-receipt
     runs-on: windows-2025
     timeout-minutes: 14
     strategy:
@@ -14,6 +37,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: exact-public-receipt }
       - name: Use only exact public installed Hub and Srez through actual UI
         shell: pwsh
         env:
