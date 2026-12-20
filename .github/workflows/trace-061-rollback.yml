@@ -14,7 +14,8 @@ jobs:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - name: Verify the exact candidate archive metadata, not a rebuilt package
-        env: { GH_TOKEN: ${{ github.token }} }
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $a=gh api repos/native-rs/hub/actions/artifacts/17371379875|ConvertFrom-Json
           if ($a.id -ne 17371379875 -or $a.workflow_run.id -ne 50638859345 -or $a.name -cne 'preview-setup' -or $a.digest -cne 'sha256:5107e2d941eb4cfe9a3ecaac7a9242c2c6f1ea04f7a393d2cd10ba78d22b4c0a' -or $a.workflow_run.head_sha -cne '9511c8e9a42acd6b252827f452cf3ca39aedabd7') {throw 'Expected exact earlier artifact'}
