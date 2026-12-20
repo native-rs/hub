@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Candidate,
     [Parameter(Mandatory)][string]$HubSetupFile,
+    [ValidateSet('v0.1.25','v0.1.26')][string]$ReviewedTag='v0.1.25',
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner
 )
 $ErrorActionPreference='Stop'
@@ -120,7 +121,10 @@ $app=$null
 $out=(New-Item -ItemType Directory -Force candidate-hub-srez-evidence).FullName
 try {
     Exec $new '/silent'
-    if ((Get-FileHash $exe -Algorithm SHA256).Hash -ine '73875a64ecab90bb714a97aae6e567406a675a522bb4497d6a6cb1c8a74dd069') {throw 'Wrong installed Srez provider'}
+    $proof=@((Get-Content assets/runtime-binding.v1.json -Raw|ConvertFrom-Json).rows|Where-Object {$_.component -ceq 'native.srez' -and $_.tag -ceq $ReviewedTag})
+    $arpKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Srez.Preview_is1'
+    if($proof.Count -ne 1 -or (Get-ItemProperty $arpKey).DisplayVersion -cne $ReviewedTag.Substring(1) -or
+       (Get-Item $exe).Length -ne $proof[0].exe_bytes -or (Get-FileHash $exe -Algorithm SHA256).Hash -ine $proof[0].exe_sha256){throw 'Wrong installed Srez provider'}
     $before=State
     Exec (Resolve-Path $HubSetupFile).Path '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
     $hubExe=Join-Path (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub_is1').InstallLocation 'Hub.exe'
@@ -130,6 +134,16 @@ try {
     '{"automatic":false,"alphabetical":false,"list":true,"theme":"light"}' | Set-Content -LiteralPath $prefs -Encoding utf8NoBOM
     $hub=Open-InstalledHubLink $hubExe $out
     Start-Sleep -Milliseconds 4500
+    if($ReviewedTag -ceq 'v0.1.26'){
+        # A local ownership-record mismatch is not authority for an ACK.
+        $pub=(Get-ItemProperty $arpKey).Publisher
+        try {
+            Set-ItemProperty -LiteralPath $arpKey -Name Publisher -Value 'QA mismatch'
+            Invoke-HubLinkMenu $hub 'native.srez' $false '05-rejected-owner-mismatch'
+            if(Get-Process Srez -ErrorAction SilentlyContinue){throw 'Mismatch unexpectedly started a provider'}
+        } finally { Set-ItemProperty -LiteralPath $arpKey -Name Publisher -Value $pub }
+        Invoke-HubLinkMenu $hub 'native.srez' $true '06-restored-registration'
+    }
     $lock=[IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
     try{
       Invoke-HubLinkMenu $hub 'native.srez' $false '00-closed-owner-locked'
