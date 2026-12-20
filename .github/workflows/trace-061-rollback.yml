@@ -1,0 +1,34 @@
+name: Diagnose exact Hub .6.1 rollback
+on:
+  push:
+    branches: [qa/hub-0614-original-rollback]
+permissions: { contents: read, actions: read }
+jobs:
+  historical:
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [a, b, c]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Verify the exact candidate archive metadata, not a rebuilt package
+        env: { GH_TOKEN: ${{ github.token }} }
+        run: |
+          $a=gh api repos/native-rs/hub/actions/artifacts/17371379875|ConvertFrom-Json
+          if ($a.id -ne 17371379875 -or $a.workflow_run.id -ne 50638859345 -or $a.name -cne 'preview-setup' -or $a.digest -cne 'sha256:5107e2d941eb4cfe9a3ecaac7a9242c2c6f1ea04f7a393d2cd10ba78d22b4c0a' -or $a.workflow_run.head_sha -cne '9511c8e9a42acd6b252827f452cf3ca39aedabd7') {throw 'Expected exact earlier artifact'}
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: 17371379875
+          run-id: 50638859345
+          github-token: ${{ github.token }}
+          path: candidate
+      - run: ./scripts/test-hub-upgrade.ps1 -Baseline nsis-061 -CandidateDir candidate -HubSha256 14C0F68B2633B46AEA6EC96C344B7EF2D12CFD9115FF0E4836F3CD85019A6F64
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: isolated-fresh-machine-${{ matrix.copy }}
+          path: original-rollback-state/*.json
+          retention-days: 7
+          if-no-files-found: warn

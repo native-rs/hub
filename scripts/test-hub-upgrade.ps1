@@ -149,10 +149,29 @@ if ($Baseline -like 'nsis-*') {
     $oldCache=@(Read-HistoricalCache $cache)
     $expectedCount=if($Baseline -eq 'nsis-063'){0}else{9}
     if($oldCache.Count -ne $expectedCount){throw 'Unexpected original cache'}
+    $snapdir=New-Item -ItemType Directory -Force (Join-Path $PWD 'original-rollback-state')
     $exact=Snapshot-Hub
+    [IO.File]::WriteAllText((Join-Path $snapdir 't0.json'),$exact)
+    Start-Sleep -Milliseconds 400
+    [IO.File]::WriteAllText((Join-Path $snapdir 't1-before-lock.json'),(Snapshot-Hub))
     $hold=[IO.File]::Open((Join-Path $oldDir 'Uninstall.exe'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-    try{Reject-Upgrade}finally{$hold.Dispose()}
-    if((Snapshot-Hub) -cne $exact){throw 'Locked original changed'}
+    try{
+       [IO.File]::WriteAllText((Join-Path $snapdir 't2-lock-before-attempt.json'),(Snapshot-Hub))
+       Reject-Upgrade
+       [IO.File]::WriteAllText((Join-Path $snapdir 't3-lock-after-refusal.json'),(Snapshot-Hub))
+    }finally{$hold.Dispose()}
+    $post=Snapshot-Hub
+    [IO.File]::WriteAllText((Join-Path $snapdir 't4-unlocked.json'),$post)
+    if($post -cne $exact){
+      $b=$exact|ConvertFrom-Json -AsHashtable
+      $a=$post|ConvertFrom-Json -AsHashtable
+      foreach($n in 'lnk','profile','marker'){if($a[$n] -ne $b[$n]){Write-Host "CHANGED $n $($b[$n]) -> $($a[$n])"}}
+      foreach($family in 'files','arp'){foreach($name in @(($b[$family].Keys + $a[$family].Keys) | Sort-Object -Unique)){
+        $x=$a[$family][$name]|ConvertTo-Json -Depth 6 -Compress;$y=$b[$family][$name]|ConvertTo-Json -Depth 6 -Compress
+        if($x -cne $y){Write-Host "CHANGED $family / $name : $y -> $x"}
+      }}
+      throw 'Locked original changed; compare bounded synthetic snapshots'
+    }
     $notice=Join-Path $oldDir 'gpui-apache.txt'
     $origin=[IO.File]::ReadAllBytes($notice)
     try {
