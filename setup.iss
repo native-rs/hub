@@ -33,11 +33,12 @@ Filename: "{app}\Hub.exe"; Parameters: "--native-register"; Flags: runhidden wai
 Filename: "{app}\Hub.exe"; Description: "Открыть Hub"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
 const
   { Delphi TFileStream: open existing for R/W, permit concurrent access.
     The probe neither creates/truncates the file nor writes any bytes. }
   OpenExistingReadWriteShared = $0042;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   PayloadPath: String;
   Existing: TFileStream;
