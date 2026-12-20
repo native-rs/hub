@@ -254,9 +254,9 @@ mod tests {
         assert!(owner("native.shell").is_none());
     }
     #[test]
-    fn only_the_two_reviewed_first_party_records_can_enable_the_protocol() {
+    fn only_the_reviewed_first_party_records_can_enable_the_protocol() {
         let live: Vec<_> = APPROVED.iter().map(|p| (p.component.as_str(), p.version())).collect();
-        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25")]);
+        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25"), ("native.srez", "0.1.26")]);
         for (old, new) in [
             ("native-rs/clip", "native-other/clip"),
             ("1491166455", "1491166456"),
@@ -284,7 +284,9 @@ mod tests {
 
     fn with(rows: impl IntoIterator<Item = serde_json::Value>) -> Option<Vec<Proof>> {
         let mut src: serde_json::Value = serde_json::from_str(TABLE).unwrap();
-        src["rows"].as_array_mut().unwrap().extend(rows);
+        let base = src["rows"].as_array_mut().unwrap();
+        base.retain(|p| p["component"] != "native.srez" || p["tag"] == "v0.1.25");
+        base.extend(rows);
         parse(&src.to_string())
     }
 

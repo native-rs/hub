@@ -50,6 +50,30 @@
       "attestation_job": 155744899465,
       "attestation_artifact": 17304922413,
       "attestation_sha256": "666ebe585ed8be38c5b5bd75792e68e2ffda295f6e263364ee6e1939b651d2e6"
+    },
+    {
+      "component": "native.srez",
+      "protocol": "windows.snipping.sync.v1",
+      "repo": "native-rs/srez",
+      "repo_id": 1491166455,
+      "release_id": 490083387,
+      "tag": "v0.1.26",
+      "commit": "a5179f58e7db8d1131dad91f0d8b491f97d3d26c",
+      "prerelease": false,
+      "family": "native-setup",
+      "arp": "native.Srez.Preview_is1",
+      "publisher": "native.",
+      "asset": "Srez-Preview-Setup-0.1.26-x64.exe",
+      "asset_id": 910976015,
+      "asset_bytes": 16617243,
+      "asset_sha256": "0c13849d57fc374f4abb91d6716a009c241fb4003eea8e1f3bb312b12c4d5ace",
+      "exe": "Srez.exe",
+      "exe_bytes": 2399232,
+      "exe_sha256": "e3e8e86f8ab92d2bc912bab9380921328b148d1ed3c2e0c5f23ab1f356fc2494",
+      "attestation_run": 50635189465,
+      "attestation_job": 156243916157,
+      "attestation_artifact": 17370216379,
+      "attestation_sha256": "ab3e473e6c9e90fa9143510513a59dd5a31072a1d6dc6c96c83e13b1884f01ca"
     }
   ]
 }

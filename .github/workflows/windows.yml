@@ -288,6 +288,61 @@ jobs:
           name: binding-ui-readable
           path: screens/verification/
 
+  staged-srez-binding:
+    needs: desktop
+    if: github.event_name == 'pull_request' && github.repository == 'native-rs/hub'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions: { contents: read, actions: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [native, msi, exe]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: native-hub-setup, path: candidate }
+      - name: Fetch exact held-release inputs and independent installed receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAMILY: ${{ matrix.family }}
+        run: python scripts/qa-live-binding/fetch-staged-srez.py $env:FAMILY
+      - name: Use real installed Hub, same Srez native process, or unsupported-family link only
+        shell: pwsh
+        env:
+          FAMILY: ${{ matrix.family }}
+          HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          $setup=(Get-Item -LiteralPath "candidate/Hub-Setup-$v-x64.exe").FullName
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/check-staged-srez.ps1 -Family $env:FAMILY -HubSetupFile $setup -ExpectedHubInner $env:HUB_BINARY
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: binding-ui-stage-${{ matrix.family }}
+          path: candidate-hub-*-evidence/*.png
+          retention-days: 7
+          if-no-files-found: warn
+  staged-srez-text:
+    needs: staged-srez-binding
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { pattern: 'binding-ui-stage-*', path: screens }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/qa-live-binding/check-ui.py screens --staged
+      - uses: actions/upload-artifact@v5
+        with:
+          name: staged-srez-readable
+          path: screens/verification/
+          retention-days: 7
+
   upgrade:
     needs: desktop
     runs-on: windows-latest
