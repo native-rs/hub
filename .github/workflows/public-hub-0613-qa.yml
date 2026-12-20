@@ -1,0 +1,29 @@
+name: Public Hub 0.6.13 actual in-app self-update
+on:
+  push:
+    branches: [qa/public-hub-0613-verification]
+permissions: {contents: read}
+jobs:
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [stable, preview]
+        baseline: ["0.6.11", "0.6.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Complete public self-update through the installed client and its graphical wizard
+        shell: pwsh
+        run: ./scripts/test-public-hub-0613.ps1 -Family ${{ matrix.family }} -OldVersion ${{ matrix.baseline }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-hub-${{ matrix.baseline }}-${{ matrix.family }}
+          path: public-hub-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
