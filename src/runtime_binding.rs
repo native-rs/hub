@@ -124,7 +124,11 @@ fn parse(s: &str) -> Option<Vec<Proof>> {
         || !v.rows.iter().all(Proof::valid)
         || v.rows.iter().enumerate().any(|(i, a)| {
             let previous = &v.rows[..i];
-            previous.iter().filter(|b| b.component == a.component).count() >= 2
+            previous
+                .iter()
+                .filter(|b| b.component == a.component)
+                .count()
+                >= 2
                 || previous.iter().any(|b| {
                     b.asset_id == a.asset_id
                         || b.release_id == a.release_id
@@ -255,8 +259,18 @@ mod tests {
     }
     #[test]
     fn only_the_reviewed_first_party_records_can_enable_the_protocol() {
-        let live: Vec<_> = APPROVED.iter().map(|p| (p.component.as_str(), p.version())).collect();
-        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25"), ("native.srez", "0.1.26")]);
+        let live: Vec<_> = APPROVED
+            .iter()
+            .map(|p| (p.component.as_str(), p.version()))
+            .collect();
+        assert_eq!(
+            live,
+            [
+                ("native.clip", "0.9.8"),
+                ("native.srez", "0.1.25"),
+                ("native.srez", "0.1.26")
+            ]
+        );
         for (old, new) in [
             ("native-rs/clip", "native-other/clip"),
             ("1491166455", "1491166456"),
@@ -324,7 +338,13 @@ mod tests {
         assert!(result.is_err());
 
         let original: serde_json::Value = serde_json::from_str(TABLE).unwrap();
-        for field in ["tag", "asset_id", "release_id", "asset_sha256", "exe_sha256"] {
+        for field in [
+            "tag",
+            "asset_id",
+            "release_id",
+            "asset_sha256",
+            "exe_sha256",
+        ] {
             let mut third = synthetic(1);
             third[field] = original["rows"][1][field].clone();
             if field == "tag" {

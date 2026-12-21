@@ -148,7 +148,9 @@ impl Control {
         let changed = self.settings != settings || self.broken != broken;
         self.broken = broken;
         self.settings = settings;
-        let active = |id: &str| id != "native.shell" && c.enabled(ID) && c.find(id).is_some_and(|a| a.enabled);
+        let active = |id: &str| {
+            id != "native.shell" && c.enabled(ID) && c.find(id).is_some_and(|a| a.enabled)
+        };
         self.held.retain(|id, h| {
             self.settings
                 .shortcuts

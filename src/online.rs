@@ -170,23 +170,38 @@ impl Online {
     pub fn installed(&mut self, c: &Catalog, ok: bool) {
         let ready = self.installing.take();
         let start = self.batch_start.take();
-        let Some(id) = self.queue.pop_front() else { return };
+        let Some(id) = self.queue.pop_front() else {
+            return;
+        };
         if !ok {
             self.failures.insert(id, "Установка не завершилась");
             return;
         }
         let verified = start.zip(ready).is_some_and(|(start, ready)| {
-            if id != ready.offer.target.id { return false; }
+            if id != ready.offer.target.id {
+                return false;
+            }
             let Some(app) = c.find(&id) else { return false };
-            if !app.executable.is_file() { return false; }
+            if !app.executable.is_file() {
+                return false;
+            }
             let target = versions::target(c, &id);
-            let pe = start.check_pe.then(|| versions::file_version(&app.executable)).flatten();
-            start.confirmed(&ready.offer, &app.executable, target.as_ref(), pe.as_deref())
+            let pe = start
+                .check_pe
+                .then(|| versions::file_version(&app.executable))
+                .flatten();
+            start.confirmed(
+                &ready.offer,
+                &app.executable,
+                target.as_ref(),
+                pe.as_deref(),
+            )
         });
         if verified {
             self.done += 1;
         } else {
-            self.failures.insert(id, "Мастер завершился, но новая версия не подтверждена");
+            self.failures
+                .insert(id, "Мастер завершился, но новая версия не подтверждена");
         }
     }
     /// How "Обновить всё" ended, once: (installed, asked for).
@@ -253,7 +268,9 @@ impl Online {
                     Ok(Some(o)) => {
                         offers.insert(target.id, o);
                     }
-                    Ok(None) => { current.insert(target.id.clone(), target); }
+                    Ok(None) => {
+                        current.insert(target.id.clone(), target);
+                    }
                     Err(err) => {
                         if crate::releases::blocks_remaining_checks(err) {
                             blocked = Some(err);
@@ -321,7 +338,7 @@ impl Online {
             match event {
                 Event::Progress(p) => self.percent = p,
                 Event::Checked(mut offers, issues, mut current) => {
-                    current.retain(|id,t| versions::target(c,id).as_ref()==Some(t));
+                    current.retain(|id, t| versions::target(c, id).as_ref() == Some(t));
                     self.current = current;
                     offers.retain(|id, o| versions::target(c, id).as_ref() == Some(&o.target));
                     self.offers = offers;
@@ -351,7 +368,8 @@ impl Online {
         refresh
     }
     pub fn invalidate(&mut self, c: &Catalog) {
-        self.current.retain(|id,t| versions::target(c,id).as_ref()==Some(t));
+        self.current
+            .retain(|id, t| versions::target(c, id).as_ref() == Some(t));
         self.offers
             .retain(|id, o| versions::target(c, id).as_ref() == Some(&o.target));
         if let Some(r) = &self.ready
@@ -394,13 +412,19 @@ impl Online {
                 versions::disable_shell(c)?;
             }
         }
-        if quiet && !closes_application(&path) && c.find(id).is_some_and(|app| in_use(&app.executable)) {
+        if quiet
+            && !closes_application(&path)
+            && c.find(id).is_some_and(|app| in_use(&app.executable))
+        {
             return Err("Закрой приложение и повтори обновление");
         }
         let batch_start = if quiet {
-            let app = c.find(id).ok_or("Установка изменилась. Проверь обновления заново.")?;
+            let app = c
+                .find(id)
+                .ok_or("Установка изменилась. Проверь обновления заново.")?;
             Some(BatchStart {
-                check_pe: versions::file_version(&app.executable).as_deref() == Some(o.target.version.as_str()),
+                check_pe: versions::file_version(&app.executable).as_deref()
+                    == Some(o.target.version.as_str()),
                 executable: app.executable,
             })
         } else {
@@ -441,12 +465,19 @@ fn closes_application(installer: &std::path::Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     let mut end = [0; 8];
     std::fs::File::open(installer)
-        .and_then(|mut f| f.seek(SeekFrom::End(-8)).and_then(|_| f.read_exact(&mut end)))
+        .and_then(|mut f| {
+            f.seek(SeekFrom::End(-8))
+                .and_then(|_| f.read_exact(&mut end))
+        })
         .is_ok_and(|_| &end == b"NATIVE\x01\0")
 }
 /// Windows refuses write access to the file of a running program.
 fn in_use(executable: &std::path::Path) -> bool {
-    executable.is_file() && std::fs::OpenOptions::new().write(true).open(executable).is_err()
+    executable.is_file()
+        && std::fs::OpenOptions::new()
+            .write(true)
+            .open(executable)
+            .is_err()
 }
 struct BatchStart {
     executable: PathBuf,
@@ -455,16 +486,25 @@ struct BatchStart {
     check_pe: bool,
 }
 impl BatchStart {
-    fn confirmed(&self, offer: &Offer, exe: &std::path::Path, target: Option<&crate::releases::Target>, pe: Option<&str>) -> bool {
+    fn confirmed(
+        &self,
+        offer: &Offer,
+        exe: &std::path::Path,
+        target: Option<&crate::releases::Target>,
+        pe: Option<&str>,
+    ) -> bool {
         exe == self.executable.as_path()
-            && target.is_some_and(|t| t.id == offer.target.id && t.channel == offer.target.channel && t.version == offer.version)
+            && target.is_some_and(|t| {
+                t.id == offer.target.id
+                    && t.channel == offer.target.channel
+                    && t.version == offer.version
+            })
             && (!self.check_pe || pe == Some(offer.version.as_str()))
     }
 }
 fn batchable(id: &str, o: &Offer) -> bool {
     !matches!(id, "native.hub" | "native.shell") && !o.fresh && !o.migration
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -473,20 +513,41 @@ mod tests {
 
     #[test]
     fn batch_exit_zero_is_not_proof_of_an_in_place_update() {
-        let original = Target { id: "native.pack".into(), version: "0.3.2".into(), channel: Channel::Preview };
+        let original = Target {
+            id: "native.pack".into(),
+            version: "0.3.2".into(),
+            channel: Channel::Preview,
+        };
         let offer = crate::releases::test_pack_offer(original.clone());
-        let target = Target { version: offer.version.clone(), ..original.clone() };
+        let target = Target {
+            version: offer.version.clone(),
+            ..original.clone()
+        };
         let exe = std::path::Path::new(r"C:\Programs\Pack\Pack.exe");
-        let mut start = BatchStart { executable: exe.to_owned(), check_pe: true };
+        let mut start = BatchStart {
+            executable: exe.to_owned(),
+            check_pe: true,
+        };
         assert!(start.confirmed(&offer, exe, Some(&target), Some("0.3.3")));
         assert!(!start.confirmed(&offer, exe, Some(&original), Some("0.3.2")));
         assert!(!start.confirmed(&offer, exe, Some(&target), Some("0.3.2")));
         assert!(!start.confirmed(&offer, exe, Some(&target), None));
         assert!(!start.confirmed(&offer, exe, None, Some("0.3.3")));
-        assert!(!start.confirmed(&offer, std::path::Path::new(r"C:\Other\Pack.exe"), Some(&target), Some("0.3.3")));
-        let other_family = Target { channel: Channel::Stable, ..target.clone() };
+        assert!(!start.confirmed(
+            &offer,
+            std::path::Path::new(r"C:\Other\Pack.exe"),
+            Some(&target),
+            Some("0.3.3")
+        ));
+        let other_family = Target {
+            channel: Channel::Stable,
+            ..target.clone()
+        };
         assert!(!start.confirmed(&offer, exe, Some(&other_family), Some("0.3.3")));
-        let other_id = Target { id: "native.find".into(), ..target.clone() };
+        let other_id = Target {
+            id: "native.find".into(),
+            ..target.clone()
+        };
         assert!(!start.confirmed(&offer, exe, Some(&other_id), Some("0.3.3")));
         start.check_pe = false;
         assert!(start.confirmed(&offer, exe, Some(&target), None));
@@ -507,11 +568,20 @@ mod tests {
         let mut online = Online::new(tmp.path().join("updates"));
         online.queue.push_back(id.to_owned());
         online.total = 1;
-        online.installing = Some(Ready { offer, dir: tempfile::tempdir_in(tmp.path()).unwrap() });
-        online.batch_start = Some(BatchStart { executable: exe, check_pe: true });
+        online.installing = Some(Ready {
+            offer,
+            dir: tempfile::tempdir_in(tmp.path()).unwrap(),
+        });
+        online.batch_start = Some(BatchStart {
+            executable: exe,
+            check_pe: true,
+        });
         online.installed(&c, true); // Simulate only the child's exit; actual on-disk installation is untouched.
         assert_eq!(online.outcome(), Some((0, 1)));
-        assert_eq!(online.failures.get(id).copied(), Some("Мастер завершился, но новая версия не подтверждена"));
+        assert_eq!(
+            online.failures.get(id).copied(),
+            Some("Мастер завершился, но новая версия не подтверждена")
+        );
         assert_eq!(versions::target(&c, id).unwrap().version, "0.1.1");
     }
     #[test]
@@ -524,22 +594,36 @@ mod tests {
         online.checking = false;
         online.checked = Some(10);
         let id = String::from("native.pack");
-        let target = Target { id: id.clone(), version: "0.3.2".into(), channel: Channel::Preview };
-        online.offers.insert(id.clone(), crate::releases::test_pack_offer(target));
-        online.issues.insert("native.shell".into(), "Предыдущая проверка");
+        let target = Target {
+            id: id.clone(),
+            version: "0.3.2".into(),
+            channel: Channel::Preview,
+        };
+        online
+            .offers
+            .insert(id.clone(), crate::releases::test_pack_offer(target));
+        online
+            .issues
+            .insert("native.shell".into(), "Предыдущая проверка");
         assert!(online.begin_check());
         assert!(!online.begin_check());
         assert_eq!(online.state()["checked"], 10);
         assert!(online.state()["offers"][&id].is_object());
         assert!(online.state()["issues"]["native.shell"].is_string());
         assert_eq!(online.start_all(), "Сначала заверши текущее действие");
-        assert_eq!(online.download(&catalog, &id, "0.3.3"), "Сначала заверши текущее действие");
+        assert_eq!(
+            online.download(&catalog, &id, "0.3.3"),
+            "Сначала заверши текущее действие"
+        );
 
-        online.tx.send(Event::Checked(
-            Offers::new(),
-            BTreeMap::from([(id.clone(), "Нет соединения с GitHub")]),
-            BTreeMap::new(),
-        )).unwrap();
+        online
+            .tx
+            .send(Event::Checked(
+                Offers::new(),
+                BTreeMap::from([(id.clone(), "Нет соединения с GitHub")]),
+                BTreeMap::new(),
+            ))
+            .unwrap();
         assert!(online.poll(&catalog));
         assert_eq!(online.state()["checking"], false);
         assert!(online.state()["offers"][&id].is_null());
