@@ -185,6 +185,11 @@ fn main() {
         .map(std::path::PathBuf::from)
         .unwrap();
     std::fs::create_dir_all(&path).unwrap();
+    // The look is a file of the person; the frames keep theirs in the output folder.
+    let profile = path.join("profile");
+    let _ = std::fs::remove_dir_all(&profile);
+    // SAFETY: nothing else runs yet.
+    unsafe { std::env::set_var("LOCALAPPDATA", std::fs::canonicalize(&path).unwrap().join("profile")) };
     let mut app = HeadlessAppContext::with_platform(
         Arc::new(CosmicTextSystem::new("Inter")),
         Arc::new(()),
@@ -274,6 +279,19 @@ fn main() {
         let frame = app.capture_screenshot(handle).unwrap();
         assert_eq!(frame.dimensions(), (2064, 1492));
         frame.save(path.join(format!("Hub-{theme}.png"))).unwrap();
+        // The accent of each application: Settings > Colours > Pack > a point of the wheel.
+        click(&mut app, handle, 104., 646.);
+        click(&mut app, handle, 270., 237.);
+        click(&mut app, handle, 958., 344.);
+        click(&mut app, handle, 529., 414.);
+        app.capture_screenshot(handle)
+            .unwrap()
+            .save(path.join(format!("Hub-colors-{theme}.png")))
+            .unwrap();
+        let look = native_ui::look();
+        assert!(look.contains("accent.flow=#"), "the wheel saved Flow's accent: {look:?}");
+        native_ui::edit_look(|_| String::new()).unwrap();
+        click(&mut app, handle, 104., 105.); // back to all programs
         if theme == "light" {
             press(&mut app, handle, "f5");
             assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"check_updates"}));
