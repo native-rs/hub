@@ -12,7 +12,9 @@ use std::{
     },
 };
 use windows_sys::{
-    Win32::{Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
+    },
     w,
 };
 
@@ -180,11 +182,7 @@ fn add(hwnd: HWND) {
 /// The icon's window is titled with its executable, so that removing one copy of Hub (stable or
 /// Preview) does not end the other one.
 fn own_path() -> Vec<u16> {
-    wide(
-        &std::env::current_exe()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-    )
+    wide(&std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 fn wide(s: &str) -> Vec<u16> {

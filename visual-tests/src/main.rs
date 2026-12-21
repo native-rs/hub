@@ -40,10 +40,7 @@ fn fixture(theme: &str) -> Value {
 }
 
 fn shell_fixture(theme: &str, running: Value, version: &str) -> Value {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     json!({
         "preferences":{"theme":theme},
         "apps":[{"id":"native.shell","name":"Shell","enabled":true}],
@@ -100,6 +97,7 @@ fn click(app: &mut HeadlessAppContext, handle: AnyWindowHandle, x: f32, y: f32) 
     draw(app, handle);
 }
 
+
 fn check_snapshots(
     app: &mut HeadlessAppContext,
     win: WindowHandle<hub_view::Desktop>,
@@ -114,33 +112,26 @@ fn check_snapshots(
     before["online"]["downloading"] = Value::Null;
     before["online"]["current"] = json!(["native.path", "native.srez"]);
     let first = json!({"checking":true});
-    win.update(app, |v, w, cx| {
+    win.update(app, |v,w,cx| {
         let mut data = before.clone();
         data["online"] = json!({});
-        v.receive(data, w, cx);
-    })
-    .unwrap();
+        v.receive(data,w,cx);
+    }).unwrap();
     draw(app, handle);
     press(app, handle, "f5");
     assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"check_updates"}));
-    win.update(app, |v, w, cx| {
+    win.update(app, |v,w,cx| {
         let mut data = before.clone();
         data["online"] = first.clone();
-        v.receive(data, w, cx);
-    })
-    .unwrap();
+        v.receive(data,w,cx);
+    }).unwrap();
     draw(app, handle);
     let initial = app.capture_screenshot(handle).unwrap();
-    initial
-        .save(out.join(format!("Hub-check-first-{theme}.png")))
-        .unwrap();
+    initial.save(out.join(format!("Hub-check-first-{theme}.png"))).unwrap();
     // Headless screenshot capture draws the scene but does not send platform
     // presentation callbacks. Rotation is exercised in the Windows smoke.
     press(app, handle, "f5");
-    assert!(
-        commands.try_recv().is_err(),
-        "no second request while checking"
-    );
+    assert!(commands.try_recv().is_err(), "no second request while checking");
 
     app.update(|cx| cx.set_reduce_motion(true));
     draw(app, handle);
@@ -148,44 +139,30 @@ fn check_snapshots(
     app.advance_clock(Duration::from_millis(330));
     draw(app, handle);
     let still_later = app.capture_screenshot(handle).unwrap();
-    still_later
-        .save(out.join(format!("Hub-check-reduced-{theme}.png")))
-        .unwrap();
-    assert!(
-        still.as_raw() == still_later.as_raw(),
-        "reduced motion is static"
-    );
+    still_later.save(out.join(format!("Hub-check-reduced-{theme}.png"))).unwrap();
+    assert!(still.as_raw() == still_later.as_raw(), "reduced motion is static");
     app.update(|cx| cx.set_reduce_motion(false));
 
-    win.update(app, |v, w, cx| v.receive(before.clone(), w, cx))
-        .unwrap();
+    win.update(app, |v,w,cx| v.receive(before.clone(),w,cx)).unwrap();
     draw(app, handle);
     let completed = app.capture_screenshot(handle).unwrap();
     press(app, handle, "f5");
     assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"check_updates"}));
-    win.update(app, |v, w, cx| {
+    win.update(app, |v,w,cx| {
         let mut cached = before.clone();
         cached["online"]["checking"] = json!(true);
-        v.receive(cached, w, cx);
-    })
-    .unwrap();
+        v.receive(cached,w,cx);
+    }).unwrap();
     draw(app, handle);
     let repeated = app.capture_screenshot(handle).unwrap();
-    repeated
-        .save(out.join(format!("Hub-check-repeat-{theme}.png")))
-        .unwrap();
+    repeated.save(out.join(format!("Hub-check-repeat-{theme}.png"))).unwrap();
     // At 200%, compare the text and icons in all update rows, not their
     // action buttons (which are correctly disabled in the checking state).
-    assert!(
-        (406..828)
-            .all(|y| (456..1650).all(|x| completed.get_pixel(x, y) == repeated.get_pixel(x, y))),
-        "repeat check keeps the list at the same position"
-    );
+    assert!((406..828).all(|y|
+        (456..1650).all(|x| completed.get_pixel(x,y) == repeated.get_pixel(x,y))
+    ), "repeat check keeps the list at the same position");
     click(app, handle, 918., 230.);
-    assert!(
-        commands.try_recv().is_err(),
-        "cached offer cannot be downloaded during refresh"
-    );
+    assert!(commands.try_recv().is_err(), "cached offer cannot be downloaded during refresh");
 
     win.update(app, |v,w,cx| {
         let mut failed = before;
@@ -194,15 +171,10 @@ fn check_snapshots(
     }).unwrap();
     draw(app, handle);
     let error = app.capture_screenshot(handle).unwrap();
-    error
-        .save(out.join(format!("Hub-check-error-{theme}.png")))
-        .unwrap();
+    error.save(out.join(format!("Hub-check-error-{theme}.png"))).unwrap();
     app.advance_clock(Duration::from_millis(330));
     draw(app, handle);
-    assert!(
-        error.as_raw() == app.capture_screenshot(handle).unwrap().as_raw(),
-        "no animation after failure"
-    );
+    assert!(error.as_raw() == app.capture_screenshot(handle).unwrap().as_raw(), "no animation after failure");
     press(app, handle, "f5");
     assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"check_updates"}));
 }
@@ -217,12 +189,7 @@ fn main() {
     let profile = path.join("profile");
     let _ = std::fs::remove_dir_all(&profile);
     // SAFETY: nothing else runs yet.
-    unsafe {
-        std::env::set_var(
-            "LOCALAPPDATA",
-            std::fs::canonicalize(&path).unwrap().join("profile"),
-        )
-    };
+    unsafe { std::env::set_var("LOCALAPPDATA", std::fs::canonicalize(&path).unwrap().join("profile")) };
     let mut app = HeadlessAppContext::with_platform(
         Arc::new(CosmicTextSystem::new("Inter")),
         Arc::new(()),
@@ -231,51 +198,32 @@ fn main() {
     for (theme, width) in [("light", 600.), ("dark", 724.)] {
         let (_updates, rx) = async_channel::unbounded();
         let (send, commands) = std::sync::mpsc::channel::<Value>();
-        let win = app
-            .open_window(size(px(width), px(520.)), |w, cx| {
-                init(Profile::DEFAULT, cx);
-                cx.new(|cx| {
-                    let mut h = hub_view::Desktop::new(
-                        Box::new(|_| (Box::new(move |cmd| send.send(cmd).unwrap()), rx)),
-                        0,
-                        w,
-                        cx,
-                    );
-                    h.receive(shell_fixture(theme, json!(false), "0.1.0"), w, cx);
-                    h
-                })
+        let win = app.open_window(size(px(width), px(520.)), |w, cx| {
+            init(Profile::DEFAULT, cx);
+            cx.new(|cx| {
+                let mut h = hub_view::Desktop::new(
+                    Box::new(|_| (Box::new(move |cmd| send.send(cmd).unwrap()), rx)), 0, w, cx,
+                );
+                h.receive(shell_fixture(theme, json!(false), "0.1.0"), w, cx);
+                h
             })
-            .unwrap();
+        }).unwrap();
         let handle = win.into();
         app.simulate_window_scale_factor_change(handle, 2.);
         draw(&mut app, handle);
-        app.capture_screenshot(handle)
-            .unwrap()
-            .save(path.join(format!("Hub-Shell-show-{theme}.png")))
-            .unwrap();
+        app.capture_screenshot(handle).unwrap()
+            .save(path.join(format!("Hub-Shell-show-{theme}.png"))).unwrap();
         click(&mut app, handle, width - 170., 230.);
-        assert_eq!(
-            commands.try_recv().unwrap(),
-            json!({"cmd":"shell_session","enabled":true})
-        );
-        win.update(&mut app, |v, w, cx| {
-            v.receive(shell_fixture(theme, json!(true), "0.1.0"), w, cx)
-        })
-        .unwrap();
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"shell_session","enabled":true}));
+        win.update(&mut app, |v, w, cx|
+            v.receive(shell_fixture(theme, json!(true), "0.1.0"), w, cx)).unwrap();
         draw(&mut app, handle);
-        app.capture_screenshot(handle)
-            .unwrap()
-            .save(path.join(format!("Hub-Shell-hide-{theme}.png")))
-            .unwrap();
+        app.capture_screenshot(handle).unwrap()
+            .save(path.join(format!("Hub-Shell-hide-{theme}.png"))).unwrap();
         click(&mut app, handle, width - 170., 230.);
-        assert_eq!(
-            commands.try_recv().unwrap(),
-            json!({"cmd":"shell_session","enabled":false})
-        );
-        win.update(&mut app, |v, w, cx| {
-            v.receive(shell_fixture(theme, Value::Null, "0.1.0"), w, cx)
-        })
-        .unwrap();
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"shell_session","enabled":false}));
+        win.update(&mut app, |v, w, cx|
+            v.receive(shell_fixture(theme, Value::Null, "0.1.0"), w, cx)).unwrap();
         draw(&mut app, handle);
         click(&mut app, handle, width - 170., 230.);
         assert!(commands.try_recv().is_err());
@@ -283,39 +231,28 @@ fn main() {
             let mut unverified = shell_fixture(theme, json!(true), "0.1.0");
             unverified["removable"] = json!([]);
             v.receive(unverified, w, cx);
-        })
-        .unwrap();
+        }).unwrap();
         draw(&mut app, handle);
         click(&mut app, handle, width - 170., 230.);
         assert!(commands.try_recv().is_err());
-        win.update(&mut app, |v, w, cx| {
-            v.receive(shell_fixture(theme, json!(true), "0.1.1"), w, cx)
-        })
-        .unwrap();
+        win.update(&mut app, |v, w, cx|
+            v.receive(shell_fixture(theme, json!(true), "0.1.1"), w, cx)).unwrap();
         draw(&mut app, handle);
         click(&mut app, handle, width - 110., 230.);
-        assert_eq!(
-            commands.try_recv().unwrap(),
-            json!({"cmd":"shell_session","enabled":false})
-        );
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"shell_session","enabled":false}));
 
         win.update(&mut app, |v, w, cx| {
             let mut active = shell_fixture(theme, json!(true), "0.1.0");
             active["online"]["offers"]["native.shell"] = json!({"version":"0.1.1","fresh":false});
             v.receive(active, w, cx);
-        })
-        .unwrap();
+        }).unwrap();
         draw(&mut app, handle);
         press(&mut app, handle, "f5");
         assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"check_updates"}));
         press(&mut app, handle, "ctrl-4");
         click(&mut app, handle, width - 110., 230.);
-        assert_eq!(
-            commands.try_recv().unwrap(),
-            json!({"cmd":"download","id":"native.shell","version":"0.1.1"})
-        );
-        app.update_window(handle, |_, w, _| w.remove_window())
-            .unwrap();
+        assert_eq!(commands.try_recv().unwrap(), json!({"cmd":"download","id":"native.shell","version":"0.1.1"}));
+        app.update_window(handle, |_, w, _| w.remove_window()).unwrap();
         app.run_until_parked();
     }
     for theme in ["light", "dark"] {
@@ -352,10 +289,7 @@ fn main() {
             .save(path.join(format!("Hub-colors-{theme}.png")))
             .unwrap();
         let look = native_ui::look();
-        assert!(
-            look.contains("accent.flow=#"),
-            "the wheel saved Flow's accent: {look:?}"
-        );
+        assert!(look.contains("accent.flow=#"), "the wheel saved Flow's accent: {look:?}");
         native_ui::edit_look(|_| String::new()).unwrap();
         click(&mut app, handle, 104., 105.); // back to all programs
         if theme == "light" {

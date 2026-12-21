@@ -2,8 +2,7 @@
 use crate::{ID, catalog::products};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, IntoElement, KeyDownEvent, Render,
-    SharedString, Subscription, TimedTransformation, Transformation, Window, div, prelude::*, px,
-    svg,
+    SharedString, Subscription, TimedTransformation, Transformation, Window, div, prelude::*, px, svg,
 };
 use native_ui::gpui_kit::{
     AccentPicker, Badge, Banner, Button, Dialog, Empty, Frame, IconButton, InputEvent, InputState,
@@ -14,8 +13,7 @@ use native_ui::{Accent, ButtonKind, Icon, Profile, Rgb, ThemeMode};
 use serde_json::{Value, json};
 pub(crate) fn update_count(data: &Value) -> usize {
     let offers = &data["online"]["offers"];
-    offers
-        .as_object()
+    offers.as_object()
         .into_iter()
         .flatten()
         .filter(|(_, o)| o["fresh"] != true)
@@ -63,8 +61,7 @@ fn update_spinner(size: f32, ink: Rgb, cx: &App) -> gpui::Svg {
             TimedTransformation::rotation(
                 std::time::Duration::from_millis(1150),
                 Transformation::default(),
-            )
-            .with_max_fps(30.),
+            ).with_max_fps(30.),
         )
     } else {
         ring
@@ -72,9 +69,7 @@ fn update_spinner(size: f32, ink: Rgb, cx: &App) -> gpui::Svg {
 }
 
 fn updates_animate(cx: &App) -> bool {
-    if cx.reduce_motion() {
-        return false;
-    }
+    if cx.reduce_motion() { return false; }
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -84,7 +79,8 @@ fn updates_animate(cx: &App) -> bool {
         // Respect the current Windows Accessibility → Animation effects setting.
         // Fall back to the static icon if the preference is not readable.
         let ok = unsafe {
-            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0,
+                (&raw mut enabled).cast(), 0)
         };
         return ok != 0 && enabled != 0;
     }
@@ -540,11 +536,7 @@ impl Desktop {
                         .as_array()
                         .is_some_and(|ids| ids.contains(&p["id"]));
                 let mut controls: Vec<AnyElement> = Vec::new();
-                if id != ID
-                    && id != "native.shell"
-                    && !broken
-                    && (p["app"]["enabled"] == true || key.is_some())
-                {
+                if id != ID && id != "native.shell" && !broken && (p["app"]["enabled"] == true || key.is_some()) {
                     controls.push(
                         Self::button(
                             format!("key-{id}"),
@@ -717,18 +709,19 @@ impl Desktop {
         if let Some(reason) = online["issues"][id].as_str() {
             about.push_str(&format!("\n\n{reason}"));
         }
-        let main = if offer.is_object() && !self.update_busy() {
-            Some((
-                "Загрузить",
-                json!({"ui":"download","id":id,"version":offer["version"]}),
-            ))
-        } else if id == "native.shell" {
-            self.shell_button()
-        } else if enabled {
-            Some(("Открыть", json!({"cmd":"open","id":id})))
-        } else {
-            None
-        };
+        let main =
+            if offer.is_object() && !self.update_busy() {
+                Some((
+                    "Загрузить",
+                    json!({"ui":"download","id":id,"version":offer["version"]}),
+                ))
+            } else if id == "native.shell" {
+                self.shell_button()
+            } else if enabled {
+                Some(("Открыть", json!({"cmd":"open","id":id})))
+            } else {
+                None
+            };
         let mut dialog = match main {
             Some((label, action)) => Dialog::new("detail", name, label)
                 .cancel_label("Закрыть")
@@ -810,26 +803,17 @@ impl Desktop {
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(id, o)| {
-                *id != ID && *id != "native.shell" && o["fresh"] != true && o["migration"] != true
-            })
+            .filter(|(id, o)| *id != ID && *id != "native.shell" && o["fresh"] != true && o["migration"] != true)
             .map(|(id, o)| (id.as_str(), o))
             .collect()
     }
 
     fn shell_button(&self) -> Option<(&'static str, Value)> {
-        if !self.data["removable"]
-            .as_array()?
-            .iter()
-            .any(|id| id == "native.shell")
-        {
+        if !self.data["removable"].as_array()?.iter().any(|id| id == "native.shell") {
             return None;
         }
         let running = self.data["shell_running"].as_bool()?;
-        let label = match (
-            self.data["versions"]["native.shell"] == SHELL_TEST_PANEL_VERSION,
-            running,
-        ) {
+        let label = match (self.data["versions"]["native.shell"] == SHELL_TEST_PANEL_VERSION, running) {
             (true, false) => "Показать тестовую панель",
             (true, true) => "Убрать тестовую панель",
             (false, false) => "Включить",
@@ -900,11 +884,7 @@ impl Desktop {
         ));
         if id != "native.shell" {
             a.push((
-                if linked {
-                    "Отключить связь"
-                } else {
-                    "Включить связь"
-                },
+                if linked { "Отключить связь" } else { "Включить связь" },
                 Icon::Link,
                 json!({"cmd":"link","id":id,"enabled":!linked}),
             ));
@@ -1073,23 +1053,12 @@ impl Desktop {
         } else if id == "native.path" && self.data["path_switch"].is_object() {
             let path = &self.data["path_switch"];
             (
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(format!(
-                        "Старый {} · установлен {}",
-                        text(&path["old_version"]),
-                        text(&path["version"])
-                    ))
+                div().min_w_0().truncate()
+                    .child(format!("Старый {} · установлен {}", text(&path["old_version"]), text(&path["version"])))
                     .into_any_element(),
-                Some((
-                    "Переключить",
-                    json!({
-                        "ui":"ask", "action": {"cmd":"switch_path", "old_version":path["old_version"], "version":path["version"]}
-                    }),
-                    true,
-                    busy,
-                )),
+                Some(("Переключить", json!({
+                    "ui":"ask", "action": {"cmd":"switch_path", "old_version":path["old_version"], "version":path["version"]}
+                }), true, busy)),
             )
         } else if offer.is_object() {
             let latest = text(&offer["version"]);
@@ -1113,11 +1082,7 @@ impl Desktop {
             (
                 v.into_any_element(),
                 Some((
-                    if installed && offer["migration"] != true {
-                        "Обновить"
-                    } else {
-                        "Загрузить"
-                    },
+                    if installed && offer["migration"] != true { "Обновить" } else { "Загрузить" },
                     json!({"ui":"download","id":id,"version":offer["version"]}),
                     false,
                     busy,
@@ -1134,8 +1099,7 @@ impl Desktop {
                     })
                     .into_any_element(),
                 if id == "native.shell" {
-                    self.shell_button()
-                        .map(|(label, action)| (label, action, false, false))
+                    self.shell_button().map(|(label, action)| (label, action, false, false))
                 } else {
                     enabled.then(|| ("Открыть", json!({"cmd":"open","id":id}), false, false))
                 },
@@ -1151,17 +1115,8 @@ impl Desktop {
                 "Нет установщика"
             };
             let retry = matches!(id, "native.pack" | "native.shell") && o["issues"][id].is_string();
-            (
-                div()
-                    .truncate()
-                    .child(if retry {
-                        "Не проверено"
-                    } else {
-                        label
-                    })
-                    .into_any_element(),
-                retry.then(|| ("Подробнее", json!({"ui":"detail","id":id}), false, false)),
-            )
+            (div().truncate().child(if retry { "Не проверено" } else { label }).into_any_element(),
+                retry.then(|| ("Подробнее", json!({"ui":"detail","id":id}), false, false)))
         };
 
         let hint = if installed && id == "native.shell" && self.shell_button().is_none() {
@@ -1169,10 +1124,7 @@ impl Desktop {
         } else if installed && !offer.is_object() && self.page == "updates" {
             if let Some(reason) = o["issues"][id].as_str() {
                 reason.to_owned()
-            } else if o["current"]
-                .as_array()
-                .is_some_and(|ids| ids.contains(&p["id"]))
-            {
+            } else if o["current"].as_array().is_some_and(|ids| ids.contains(&p["id"])) {
                 "Новых версий нет".to_owned()
             } else if o["checking"] == true {
                 "Ожидает проверки".to_owned()
@@ -1207,31 +1159,15 @@ impl Desktop {
         let menu = json!({"ui":"menu","id":id});
         let wide_shell_action = id == "native.shell"
             && version == SHELL_TEST_PANEL_VERSION
-            && control
-                .as_ref()
-                .is_some_and(|(_, cmd, _, _)| cmd["cmd"] == "shell_session");
-        let primary_width = if wide_shell_action {
-            SHELL_TEST_PANEL_ACTION_WIDTH
-        } else {
-            94.
-        };
+            && control.as_ref().is_some_and(|(_, cmd, _, _)| cmd["cmd"] == "shell_session");
+        let primary_width = if wide_shell_action { SHELL_TEST_PANEL_ACTION_WIDTH } else { 94. };
         let primary = control.map(|(label, cmd, primary, disabled)| {
             let button = Self::button(format!("row-control-{id}"), label, cmd, cx)
-                .kind(if primary {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Quiet
-                })
+                .kind(if primary { ButtonKind::Primary } else { ButtonKind::Quiet })
                 .disabled(disabled);
-            div()
-                .w(px(primary_width + 6.))
-                .flex()
-                .justify_end()
-                .child(if wide_shell_action {
-                    button.compact_row_width(px(primary_width))
-                } else {
-                    button.compact_row()
-                })
+            div().w(px(primary_width + 6.)).flex().justify_end().child(
+                if wide_shell_action { button.compact_row_width(px(primary_width)) } else { button.compact_row() },
+            )
         });
         div()
             .id(SharedString::from(format!("hub-row-{id}")))
@@ -1319,13 +1255,7 @@ impl Desktop {
             )
             .child(
                 div()
-                    .w(px(if wide_shell_action {
-                        70.
-                    } else if narrow {
-                        112.
-                    } else {
-                        168.
-                    }))
+                    .w(px(if wide_shell_action { 70. } else if narrow { 112. } else { 168. }))
                     .flex_none()
                     .text_size(px(12.))
                     .text_color(gpui_rgb(c.muted))
@@ -1450,9 +1380,7 @@ impl Desktop {
                             .gap(px(6.))
                             .text_size(px(12.))
                             .text_color(gpui_rgb(c.muted))
-                            .when(repeat_check, |row| {
-                                row.child(update_spinner(12., c.muted, cx))
-                            })
+                            .when(repeat_check, |row| row.child(update_spinner(12., c.muted, cx)))
                             .child(div().min_w_0().truncate().child(sub)),
                     ),
             )
@@ -1477,25 +1405,19 @@ impl Desktop {
             .pb(px(10.))
             .child(heading);
         if first_check {
-            return panel
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(update_spinner(24., c.ink, cx))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(gpui_rgb(c.muted))
-                                .child("Проверяем обновления…"),
-                        ),
-                )
-                .into_any_element();
+            return panel.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(update_spinner(24., c.ink, cx))
+                    .child(div().text_size(px(13.)).text_color(gpui_rgb(c.muted))
+                        .child("Проверяем обновления…"))
+            ).into_any_element();
         }
         let mut list = div()
             .id("hub-apps")
@@ -1542,10 +1464,10 @@ impl Desktop {
         }
         let installed = |p: &Value| p["app"].is_object();
         let offered = |p: &Value| {
-            p["id"].as_str().is_some_and(|id| {
-                o["offers"][id].is_object()
-                    || (id == "native.path" && self.data["path_switch"].is_object())
-            })
+            p["id"]
+                .as_str()
+                .is_some_and(|id| o["offers"][id].is_object()
+                    || (id == "native.path" && self.data["path_switch"].is_object()))
         };
         let active = |p: &Value| {
             ["downloading", "ready"]
@@ -1596,37 +1518,20 @@ impl Desktop {
         if self.page == "updates" {
             sections.push((
                 "Установка",
-                found
-                    .iter()
-                    .copied()
-                    .filter(|p| !installed(p) && active(p))
-                    .collect(),
+                found.iter().copied().filter(|p| !installed(p) && active(p)).collect(),
             ));
             // A missing installation must not look like a checked, up-to-date app.
             // These are fresh setups, excluded from the count and from Update All.
             sections.push((
                 "Hub не нашёл на этом ПК",
-                found
-                    .iter()
-                    .copied()
-                    .filter(|p| !installed(p) && offered(p) && !active(p))
-                    .collect(),
+                found.iter().copied().filter(|p| !installed(p) && offered(p) && !active(p)).collect(),
             ));
         }
         if self.page == "main" || self.page == "updates" {
-            sections.push((
-                "Требуют проверки",
-                found
-                    .iter()
-                    .copied()
-                    .filter(|p| {
-                        !installed(p)
-                            && !offered(p)
-                            && !active(p)
-                            && matches!(p["id"].as_str(), Some("native.pack" | "native.shell"))
-                    })
-                    .collect(),
-            ));
+            sections.push(("Требуют проверки", found.iter().copied().filter(|p| {
+                !installed(p) && !offered(p) && !active(p)
+                    && matches!(p["id"].as_str(), Some("native.pack" | "native.shell"))
+            }).collect()));
         }
         let mut any = false;
         for (label, rows) in sections {
@@ -1642,13 +1547,8 @@ impl Desktop {
         let pending: Vec<_> = found
             .iter()
             .copied()
-            .filter(|p| {
-                !installed(p)
-                    && !offered(p)
-                    && !active(p)
-                    && !(self.page == "main"
-                        && matches!(p["id"].as_str(), Some("native.pack" | "native.shell")))
-            })
+            .filter(|p| !installed(p) && !offered(p) && !active(p)
+                && !(self.page == "main" && matches!(p["id"].as_str(), Some("native.pack" | "native.shell"))))
             .collect();
         if !pending.is_empty()
             && (self.page == "available"
@@ -1739,8 +1639,7 @@ impl Desktop {
             };
             list = list.child(empty);
         }
-        panel
-            .child(list)
+        panel.child(list)
             .children(self.menu_overlay(cx))
             .into_any_element()
     }
@@ -1804,14 +1703,10 @@ impl Render for Desktop {
                     "Установщик загружен и проверен".into()
                 } else if o["error"].is_string() {
                     text(&o["error"])
-                } else if o["issues"]
-                    .as_object()
-                    .is_some_and(|issues| !issues.is_empty())
-                {
+                } else if o["issues"].as_object().is_some_and(|issues| !issues.is_empty()) {
                     "Не все выпуски удалось проверить".into()
                 } else if let Some(checked) = o["checked"].as_u64() {
-                    let seconds = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
+                    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |time| time.as_secs().saturating_sub(checked));
                     match seconds {
                         0..=59 => "Проверено только что · GitHub".into(),

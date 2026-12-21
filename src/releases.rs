@@ -37,20 +37,13 @@ impl Channel {
     // Both selectors resolve the same full Path installer. The old registration
     // needs a separate, interactive installation rather than a silent upgrade.
     pub(crate) fn for_installed_path(current_layout: bool) -> Self {
-        if current_layout {
-            Self::Rebuilt
-        } else {
-            Self::Legacy
-        }
+        if current_layout { Self::Rebuilt } else { Self::Legacy }
     }
 }
 
 // Only offer an explicit switch away from a recognised old installation.
 pub(crate) fn path_switch_allowed(old: &str, old_is_full: bool, candidate: &str) -> bool {
-    !old_is_full
-        && number(old)
-            .zip(number(candidate))
-            .is_some_and(|(old, full)| full > old)
+    !old_is_full && number(old).zip(number(candidate)).is_some_and(|(old, full)| full > old)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -172,21 +165,14 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
         } else {
             r.tag_name.strip_prefix('v')
         };
-        let Some(tag) = tag.filter(|tag| number(tag).is_some()) else {
-            continue;
-        };
+        let Some(tag) = tag.filter(|tag| number(tag).is_some()) else { continue };
         let v = if tools {
             let prefix = t.name("")?.trim_end_matches("-x64.exe").to_owned();
             let mut versions = r.assets.iter().filter_map(|a| {
-                a.name
-                    .strip_prefix(&prefix)?
-                    .strip_suffix("-x64.exe")
-                    .filter(|v| number(v).is_some())
+                a.name.strip_prefix(&prefix)?.strip_suffix("-x64.exe").filter(|v| number(v).is_some())
             });
             let Some(v) = versions.next() else { continue };
-            if versions.next().is_some() {
-                return Err(UNVERIFIED);
-            }
+            if versions.next().is_some() { return Err(UNVERIFIED); }
             v.to_owned()
         } else {
             tag.to_owned()
@@ -264,7 +250,10 @@ fn allowed_redirect(s: &str) -> bool {
         )
 }
 pub fn blocks_remaining_checks(message: &str) -> bool {
-    matches!(message, OFFLINE | "Лимит GitHub. Повтори позже")
+    matches!(
+        message,
+        OFFLINE | "Лимит GitHub. Повтори позже"
+    )
 }
 pub struct Client {
     // All four lightweight apps share the same feed. Cache only for a single check.
@@ -272,9 +261,7 @@ pub struct Client {
 }
 impl Client {
     pub fn new() -> Self {
-        Self {
-            feeds: Default::default(),
-        }
+        Self { feeds: Default::default() }
     }
     fn request(&self, t: &Target, asset: Option<u64>) -> Result<impl Read> {
         let endpoint = format!(
@@ -352,10 +339,7 @@ impl Client {
         let mut feeds = self.feeds.borrow_mut();
         if !feeds.contains_key(repo) {
             let mut bytes = Vec::new();
-            self.request(t, None)?
-                .take(MAX_META + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|_| OFFLINE)?;
+            self.request(t, None)?.take(MAX_META + 1).read_to_end(&mut bytes).map_err(|_| OFFLINE)?;
             if bytes.len() as u64 > MAX_META {
                 return Err("Слишком большой ответ GitHub");
             }
@@ -463,9 +447,7 @@ mod tests {
         let mut wrong_layout = release(&target, "0.3.4", b"wrong installer");
         wrong_layout["assets"][0]["name"] = json!("Pack-Setup-0.3.4-x64.exe");
         let accepted = release(&target, "0.3.3", b"stable SDK");
-        let offer = pick(&target, vec![early, prerelease, wrong_layout, accepted])
-            .unwrap()
-            .unwrap();
+        let offer = pick(&target, vec![early, prerelease, wrong_layout, accepted]).unwrap().unwrap();
         assert_eq!(offer.name, "Pack-Preview-Setup-0.3.3-x64.exe");
         assert!(offer.migration && !offer.fresh);
     }
@@ -479,17 +461,13 @@ mod tests {
         };
         assert_eq!(t.repo(), Ok("shell"));
         assert_eq!(t.channel, Channel::Stable);
-        assert_eq!(
-            pick(&t, vec![]).unwrap_err(),
-            "Стабильный установщик Shell пока недоступен"
-        );
+        assert_eq!(pick(&t, vec![]).unwrap_err(), "Стабильный установщик Shell пока недоступен");
         let release = release(&t, "0.1.0", b"setup");
         let o = pick(&t, vec![release.clone()]).unwrap().unwrap();
         assert_eq!(o.name, "ShellSetup-0.1.0-x64.exe");
         assert!(o.fresh && !o.migration);
         for (ptr, val) in [
-            ("/draft", json!(true)),
-            ("/prerelease", json!(true)),
+            ("/draft", json!(true)), ("/prerelease", json!(true)),
             ("/tag_name", json!("v0.1.1")),
             ("/assets/0/name", json!("Shell-Preview-Setup-0.1.0-x64.exe")),
             ("/assets/0/digest", Value::Null),
@@ -528,10 +506,7 @@ mod tests {
     }
     #[test]
     fn stable_does_not_take_a_prerelease() {
-        let t = Target {
-            id: "native.flow".into(),
-            ..path(Channel::Stable)
-        };
+        let t = Target { id: "native.flow".into(), ..path(Channel::Stable) };
         let mut pre = release(&t, "0.3.98", b"x");
         pre["prerelease"] = json!(true);
         let found = pick(
@@ -702,13 +677,9 @@ mod tests {
             channel: Channel::Preview,
             version: "0.0.0".into(),
         };
-        let offer = client
-            .check(&target)
-            .expect("anonymous public feed")
-            .expect("preview");
+        let offer = client.check(&target).expect("anonymous public feed").expect("preview");
         let temp = tempfile::tempdir().unwrap();
-        let ready = client
-            .download(&offer, temp.path(), &AtomicBool::new(false), |_| {})
+        let ready = client.download(&offer, temp.path(), &AtomicBool::new(false), |_| {})
             .expect("public installer with matching SHA-256");
         assert!(ready.dir.path().join(&offer.name).is_file());
     }
@@ -716,33 +687,15 @@ mod tests {
     #[test]
     fn path_companions_keep_independent_versions_in_shared_releases() {
         let data = include_bytes!("testdata/path-releases.json").as_slice();
-        for (id, name) in [
-            ("native.peek", "Peek"),
-            ("native.find", "Find"),
-            ("native.disk", "Disk"),
-        ] {
-            let app = Target {
-                id: id.into(),
-                version: "0.0.0".into(),
-                channel: Channel::Preview,
-            };
+        for (id, name) in [("native.peek", "Peek"), ("native.find", "Find"), ("native.disk", "Disk")] {
+            let app = Target { id: id.into(), version: "0.0.0".into(), channel: Channel::Preview };
             let existing = select(&app, data).unwrap().unwrap();
             assert_eq!(existing.name, format!("{name}-Preview-Setup-0.1.0-x64.exe"));
             assert!(existing.fresh && !existing.migration);
             let mut future = release(&app, "0.1.1", b"tools");
             future["tag_name"] = json!("light-v0.3.6");
             assert_eq!(pick(&app, vec![future]).unwrap().unwrap().version, "0.1.1");
-            assert!(
-                select(
-                    &Target {
-                        version: "0.1.0".into(),
-                        ..app
-                    },
-                    data
-                )
-                .unwrap()
-                .is_none()
-            );
+            assert!(select(&Target { version: "0.1.0".into(), ..app }, data).unwrap().is_none());
         }
     }
 
@@ -751,30 +704,19 @@ mod tests {
         // Trimmed public GitHub response: latest Path, last Path, and original tools.
         let data = include_bytes!("testdata/path-releases.json").as_slice();
         for (version, channel, fresh, migration) in [
-            (
-                "0.0.0",
-                Channel::for_fresh_install("native.path"),
-                true,
-                false,
-            ),
+            ("0.0.0", Channel::for_fresh_install("native.path"), true, false),
             ("0.3.69", Channel::for_installed_path(true), false, false),
             ("0.3.1", Channel::for_installed_path(false), false, true),
             ("0.3.5", Channel::for_installed_path(false), false, true),
         ] {
-            let t = Target {
-                version: version.into(),
-                ..path(channel)
-            };
+            let t = Target { version: version.into(), ..path(channel) };
             let offer = select(&t, data).unwrap().unwrap();
             assert_eq!(offer.name, "Path-Rebuilt-Preview-Setup-0.3.70.exe");
             assert_eq!(offer.version, "0.3.70");
             assert_eq!((offer.fresh, offer.migration), (fresh, migration));
         }
         for version in ["0.3.70", "0.3.71"] {
-            let t = Target {
-                version: version.into(),
-                ..path(Channel::for_installed_path(true))
-            };
+            let t = Target { version: version.into(), ..path(Channel::for_installed_path(true)) };
             assert!(select(&t, data).unwrap().is_none());
         }
     }
@@ -785,7 +727,7 @@ mod tests {
             ("0.3.5", false, "", false),        // old only
             ("0.3.5", false, "0.3.70", true),   // both, with old selected
             ("", false, "0.3.70", false),       // unknown or absent old install
-            ("0.3.69", true, "0.3.70", false),  // full already selected
+            ("0.3.69", true, "0.3.70", false),   // full already selected
             ("0.3.71", false, "0.3.70", false), // no downgrade
             ("0.3.70", false, "0.3.70", false), // no tie
         ] {
@@ -795,18 +737,11 @@ mod tests {
 
     #[test]
     fn path_never_falls_back_to_obsolete_or_unverified_installer() {
-        let mut rows: Vec<Value> =
-            serde_json::from_slice(include_bytes!("testdata/path-releases.json")).unwrap();
-        let fresh = Target {
-            id: "native.path".into(),
-            version: "0.0.0".into(),
-            channel: Channel::for_fresh_install("native.path"),
-        };
+        let mut rows: Vec<Value> = serde_json::from_slice(include_bytes!("testdata/path-releases.json")).unwrap();
+        let fresh = Target { id: "native.path".into(), version: "0.0.0".into(),
+            channel: Channel::for_fresh_install("native.path") };
         let old = rows.last().unwrap().clone();
-        assert_eq!(
-            pick(&fresh, vec![old]).unwrap_err(),
-            "На GitHub нет совместимого установщика Path"
-        );
+        assert_eq!(pick(&fresh, vec![old]).unwrap_err(), "На GitHub нет совместимого установщика Path");
         rows[0]["assets"][0]["digest"] = Value::Null;
         assert_eq!(pick(&fresh, rows).unwrap_err(), UNVERIFIED);
     }
@@ -815,28 +750,15 @@ mod tests {
     #[ignore = "uses the anonymous GitHub API"]
     fn probe_path_endpoint() {
         let client = Client::new();
-        let fresh = Target {
-            id: "native.path".into(),
-            version: "0.0.0".into(),
-            channel: Channel::for_fresh_install("native.path"),
-        };
-        let offer = client
-            .check(&fresh)
-            .expect("anonymous public feed")
-            .expect("full Path");
+        let fresh = Target { id: "native.path".into(), version: "0.0.0".into(),
+            channel: Channel::for_fresh_install("native.path") };
+        let offer = client.check(&fresh).expect("anonymous public feed").expect("full Path");
         assert!(offer.name.starts_with("Path-Rebuilt-Preview-Setup-"));
         assert!(offer.fresh && !offer.migration);
-        let target = Target {
-            version: "0.3.5".into(),
-            channel: Channel::for_installed_path(false),
-            ..fresh
-        };
+        let target = Target { version: "0.3.5".into(), channel: Channel::for_installed_path(false), ..fresh };
         let upgrade = client.check(&target).unwrap().expect("manual migration");
         assert_eq!(upgrade.name, offer.name);
         assert!(upgrade.migration && !upgrade.fresh);
-        println!(
-            "{}: {} bytes, sha256 {}",
-            offer.name, offer.size, offer.sha256
-        );
+        println!("{}: {} bytes, sha256 {}", offer.name, offer.size, offer.sha256);
     }
 }

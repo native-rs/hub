@@ -77,9 +77,7 @@ enum Command {
         id: String,
     },
     #[cfg(windows)]
-    ShellSession {
-        enabled: bool,
-    },
+    ShellSession { enabled: bool },
     InstalledApps,
     Open {
         id: String,
@@ -106,8 +104,7 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
                 versions::enable_shell(c)
             } else {
                 versions::disable_shell(c).map(|_| "Shell отключён")
-            }
-            .unwrap_or_else(|message| message));
+            }.unwrap_or_else(|message| message));
         }
         // Never allow generic launch, shortcut or link commands to bypass the session contract.
         Command::Open { ref id } | Command::Link { ref id, .. } if id == "native.shell" => {
@@ -196,10 +193,10 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
         _ => Err(io::ErrorKind::NotFound.into()),
     }
 }
-#[cfg(any(windows, test))]
-mod runtime_binding;
 #[cfg(windows)]
 mod versions;
+#[cfg(any(windows, test))]
+mod runtime_binding;
 #[cfg(windows)]
 mod window;
 fn main() {
@@ -253,18 +250,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Shell.exe"), "not an application").unwrap();
         assert!(c.find(&id).is_some());
-        assert_eq!(
-            c.resolve(&id, None).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        for cmd in [
-            Command::Open { id: id.clone() },
-            Command::Link { id, enabled: true },
-        ] {
-            assert_eq!(
-                perform(&c, cmd).unwrap_err().kind(),
-                io::ErrorKind::InvalidInput
-            );
+        assert_eq!(c.resolve(&id, None).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        for cmd in [Command::Open { id:id.clone() }, Command::Link { id, enabled: true }] {
+            assert_eq!(perform(&c, cmd).unwrap_err().kind(), io::ErrorKind::InvalidInput);
         }
     }
     #[test]

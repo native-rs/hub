@@ -127,14 +127,8 @@ mod tests {
             }),
             Outcome::Waiting
         );
-        assert_eq!(
-            r.check(true, t + MAX_WAIT, true, |_| false),
-            Outcome::TimedOut
-        );
-        assert_eq!(
-            r.check(true, t + MAX_WAIT, true, |_| true),
-            Outcome::Complete
-        );
+        assert_eq!(r.check(true, t + MAX_WAIT, true, |_| false), Outcome::TimedOut);
+        assert_eq!(r.check(true, t + MAX_WAIT, true, |_| true), Outcome::Complete);
     }
     #[test]
     fn legacy_never_waits_for_or_inspects_a_neighboring_uninstaller() {

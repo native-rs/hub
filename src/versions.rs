@@ -30,33 +30,17 @@ fn read_optional(key: &[u16], field: &str) -> std::io::Result<Option<String>> {
     let mut buffer = vec![0u16; 32768];
     let mut len = (buffer.len() * 2) as u32;
     let code = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key.as_ptr(),
-            wide(OsStr::new(field)).as_ptr(),
-            RRF_RT_REG_SZ,
-            null_mut(),
-            buffer.as_mut_ptr().cast(),
-            &mut len,
-        )
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), wide(OsStr::new(field)).as_ptr(),
+            RRF_RT_REG_SZ, null_mut(), buffer.as_mut_ptr().cast(), &mut len)
     };
-    if code == 2 {
-        return Ok(None);
-    }
-    if code != 0 {
-        return Err(Error::from_raw_os_error(code as i32));
-    }
-    if !len.is_multiple_of(2) {
-        return Err(ErrorKind::InvalidData.into());
-    }
-    let body = buffer
-        .get(..len as usize / 2)
+    if code == 2 { return Ok(None) }
+    if code != 0 { return Err(Error::from_raw_os_error(code as i32)) }
+    if !len.is_multiple_of(2) { return Err(ErrorKind::InvalidData.into()) }
+    let body = buffer.get(..len as usize / 2)
         .and_then(|u| u.strip_suffix(&[0]))
         .filter(|u| !u.contains(&0))
         .ok_or(ErrorKind::InvalidData)?;
-    String::from_utf16(body)
-        .map(Some)
-        .map_err(|_| ErrorKind::InvalidData.into())
+    String::from_utf16(body).map(Some).map_err(|_| ErrorKind::InvalidData.into())
 }
 
 fn read(key: &[u16], field: &str) -> Option<String> {
@@ -66,16 +50,12 @@ fn read(key: &[u16], field: &str) -> Option<String> {
 /// Used only after a confirmed uninstall was launched. An inaccessible record is not gone.
 pub(super) fn registration_absent(key: &[u16]) -> bool {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
-    use windows_sys::Win32::System::Registry::{HKEY, KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW,
+    };
     let mut entry: HKEY = null_mut();
     let result = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            key.as_ptr(),
-            0,
-            KEY_QUERY_VALUE,
-            &mut entry,
-        )
+        RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_QUERY_VALUE, &mut entry)
     };
     if result == 0 {
         unsafe { RegCloseKey(entry) };
@@ -173,11 +153,7 @@ pub fn version(app: &Installation) -> Option<String> {
     keys(&app.id)
         .iter()
         .find_map(|id| installed_version(&app.executable, id))
-        .or_else(|| {
-            (app.id == "native.srez")
-                .then(|| file_version(&app.executable))
-                .flatten()
-        })
+        .or_else(|| (app.id == "native.srez").then(|| file_version(&app.executable)).flatten())
 }
 #[path = "registered_removal.rs"]
 mod registered_removal;
@@ -232,22 +208,14 @@ pub(crate) fn checked_binding_owner(
     app: &Installation,
     proof: &crate::runtime_binding::Proof,
 ) -> std::io::Result<Option<(std::fs::File, std::fs::File, std::fs::File)>> {
-    use std::{
-        fs,
-        io::{ErrorKind, Read},
-        os::windows::fs::OpenOptionsExt,
-    };
-    let short_key = proof
-        .arp
-        .strip_suffix("_is1")
-        .ok_or(ErrorKind::InvalidData)?;
+    use std::{fs, io::{ErrorKind, Read}, os::windows::fs::OpenOptionsExt};
+    let short_key = proof.arp.strip_suffix("_is1").ok_or(ErrorKind::InvalidData)?;
     let key = uninstall_key(short_key);
     if read_optional(&key, "DisplayVersion")?.as_deref() != Some(proof.version()) {
         return Ok(None);
     }
     let exe = &app.executable;
-    if !shell_session::plain(exe)
-        || exe.file_name().and_then(OsStr::to_str) != Some(proof.exe.as_str())
+    if !shell_session::plain(exe) || exe.file_name().and_then(OsStr::to_str) != Some(proof.exe.as_str())
         || read_optional(&key, "Publisher")?.as_deref() != Some(proof.publisher.as_str())
         || installed_version(exe, short_key).as_deref() != Some(proof.version())
         || read_optional(&key, "DisplayIcon")?.as_deref() != exe.to_str()
@@ -255,27 +223,16 @@ pub(crate) fn checked_binding_owner(
         return Err(ErrorKind::InvalidData.into());
     }
     let marker = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(ErrorKind::NotFound)?)
-        .join("native/components")
-        .join(format!("{}.path", app.id));
-    if !shell_session::plain(&marker) {
-        return Err(ErrorKind::InvalidData.into());
-    }
-    let keep_marker = fs::OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(marker)?;
+        .join("native/components").join(format!("{}.path", app.id));
+    if !shell_session::plain(&marker) { return Err(ErrorKind::InvalidData.into()); }
+    let keep_marker = fs::OpenOptions::new().read(true).share_mode(1).open(marker)?;
     let mut registered_exe = String::new();
-    (&keep_marker)
-        .take(131073)
-        .read_to_string(&mut registered_exe)?;
+    (&keep_marker).take(131073).read_to_string(&mut registered_exe)?;
     if registered_exe.len() > 131072 || Path::new(registered_exe.trim_end()) != exe {
         return Err(ErrorKind::InvalidData.into());
     }
     let receipt = registered_removal::verified_sdk(app, &key).ok_or(ErrorKind::InvalidData)?;
-    let keep_receipt = fs::OpenOptions::new()
-        .read(true)
-        .share_mode(1)
-        .open(&receipt)?;
+    let keep_receipt = fs::OpenOptions::new().read(true).share_mode(1).open(&receipt)?;
     if registered_removal::verified_sdk(app, &key).as_deref() != Some(receipt.as_path()) {
         return Err(ErrorKind::InvalidData.into());
     }
@@ -284,9 +241,7 @@ pub(crate) fn checked_binding_owner(
 }
 
 fn pack_registered() -> bool {
-    keys("native.pack")
-        .iter()
-        .any(|id| read(&uninstall_key(id), "InstallLocation").is_some())
+    keys("native.pack").iter().any(|id| read(&uninstall_key(id), "InstallLocation").is_some())
 }
 
 pub fn target(
@@ -313,14 +268,9 @@ pub fn target(
                 return None;
             }
             // Only official packages can be installed from the network.
-            return crate::packages::ids()
-                .iter()
-                .any(|key| key == id)
-                .then(|| Target {
-                    id: id.into(),
-                    version: "0.0.0".into(),
-                    channel: crate::releases::Channel::for_fresh_install(id),
-                });
+            return crate::packages::ids().iter().any(|key| key == id).then(|| Target {
+                id: id.into(), version: "0.0.0".into(), channel: crate::releases::Channel::for_fresh_install(id),
+            });
         };
         if id == "native.shell" {
             shell_session::verified(&app)?;
@@ -335,15 +285,12 @@ pub fn target(
             {
                 Preview
             }
-            "native.pack"
-                if version == "0.1.0"
-                    && installed_version(&app.executable, "native.Pack").is_some() =>
-            {
+            "native.pack" if version == "0.1.0" && installed_version(&app.executable, "native.Pack").is_some() => {
                 if read(&uninstall_key("native.Pack.Preview"), "InstallLocation").is_some() {
                     return None;
                 }
                 LegacyPack
-            }
+            },
             _ => Stable,
         };
         (version, channel)
@@ -355,6 +302,7 @@ pub fn target(
         channel,
     })
 }
+
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct PathSwitch {
@@ -398,16 +346,8 @@ pub fn path_switch(catalog: &native_contracts::runtime::Catalog) -> Option<PathS
         return None;
     }
     let mut recipe = String::new();
-    std::fs::File::open(marker)
-        .ok()?
-        .take(64)
-        .read_to_string(&mut recipe)
-        .ok()?;
-    (recipe.trim() == "native.Path.Preview").then_some(PathSwitch {
-        old_version,
-        version,
-        exe,
-    })
+    std::fs::File::open(marker).ok()?.take(64).read_to_string(&mut recipe).ok()?;
+    (recipe.trim() == "native.Path.Preview").then_some(PathSwitch { old_version, version, exe })
 }
 
 // Called only after the user confirms the new launch target. Do not remove the
@@ -420,13 +360,10 @@ pub fn switch_path(
     let p = path_switch(catalog)
         .filter(|p| p.old_version == old_version && p.version == version)
         .ok_or("Установки Path изменились. Проверь каталог заново.")?;
-    let marker_dir =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Не найдена папка native.")?)
-            .join(r"native\components");
-    save_path_marker(&marker_dir, &p.exe, || {
-        path_switch(catalog).as_ref() == Some(&p)
-    })
-    .map_err(|_| "Не удалось переключить Path. Прежняя установка не изменена.")
+    let marker_dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")
+        .ok_or("Не найдена папка native.")?).join(r"native\components");
+    save_path_marker(&marker_dir, &p.exe, || path_switch(catalog).as_ref() == Some(&p))
+        .map_err(|_| "Не удалось переключить Path. Прежняя установка не изменена.")
 }
 
 fn save_path_marker(
@@ -483,15 +420,9 @@ mod tests {
         std::fs::write(&marker, old.to_str().unwrap()).unwrap();
 
         assert!(save_path_marker(temp.path(), &full, || false).is_err());
-        assert_eq!(
-            std::fs::read_to_string(&marker).unwrap(),
-            old.to_str().unwrap()
-        );
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), old.to_str().unwrap());
         save_path_marker(temp.path(), &full, || true).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&marker).unwrap(),
-            full.to_str().unwrap()
-        );
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), full.to_str().unwrap());
         for exe in [old, full] {
             assert_eq!(std::fs::read_to_string(exe).unwrap(), "fixture");
         }

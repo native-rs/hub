@@ -1,10 +1,10 @@
 use super::*;
-use crate::hub_view::{Desktop, Start};
 use gpui::App;
-use native_bridge::instance::SingleInstance;
 use native_ui::Profile;
 use native_ui::gpui_kit::{WindowSpec, init, open_window};
+use crate::hub_view::{Desktop, Start};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use native_bridge::instance::SingleInstance;
 use serde_json::{Value, json};
 use std::{ptr::null, sync::mpsc, time::Duration};
 use windows_sys::{
@@ -24,27 +24,16 @@ struct Preferences {
     #[serde(default)]
     theme: native_contracts::core::Theme,
 }
-fn automatic_checks() -> bool {
-    true
-}
+fn automatic_checks() -> bool { true }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self {
-            list: false,
-            alphabetical: false,
-            automatic: true,
-            tray: false,
-            theme: Default::default(),
-        }
+        Self { list: false, alphabetical: false, automatic: true, tray: false, theme: Default::default() }
     }
 }
 
 fn fit_window(width: f32, height: f32) -> (f32, f32) {
-    (
-        (width - 48.).clamp(600., 1032.),
-        (height - 76.).clamp(414., 746.),
-    )
+    ((width - 48.).clamp(600., 1032.), (height - 76.).clamp(414., 746.))
 }
 
 fn initial_size() -> (f32, f32) {
@@ -53,14 +42,9 @@ fn initial_size() -> (f32, f32) {
     let ok = unsafe {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, std::ptr::addr_of_mut!(rect).cast(), 0)
     };
-    if ok == 0 {
-        return (900., 580.);
-    }
+    if ok == 0 { return (900., 580.); }
     let scale = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() }.max(96) as f32 / 96.;
-    fit_window(
-        (rect.right - rect.left) as f32 / scale,
-        (rect.bottom - rect.top) as f32 / scale,
-    )
+    fit_window((rect.right - rect.left) as f32 / scale, (rect.bottom - rect.top) as f32 / scale)
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -124,9 +108,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if kept {
                         let _ = core.change(
                             &catalog,
-                            control::Change::Appearance {
-                                theme: Default::default(),
-                            },
+                            control::Change::Appearance { theme: Default::default() },
                         );
                     }
                 }
@@ -171,12 +153,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
                             true
                         }
-                        Ok(
-                            cmd @ (Command::Preferences { .. }
-                            | Command::AutoCheck { .. }
-                            | Command::Tray { .. }
-                            | Command::Theme { .. }),
-                        ) => {
+                        Ok(cmd @ (Command::Preferences { .. }
+                        | Command::AutoCheck { .. }
+                        | Command::Tray { .. }
+                        | Command::Theme { .. })) => {
                             match cmd {
                                 Command::Preferences { list, alphabetical } => {
                                     preferences.list = list;
@@ -244,15 +224,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             true
                         }
-                        Ok(Command::SwitchPath {
-                            old_version,
-                            version,
-                        }) => {
+                        Ok(Command::SwitchPath { old_version, version }) => {
                             status = if active.is_some() || online.pending() {
                                 "Сначала заверши текущее действие"
                             } else {
-                                match crate::versions::switch_path(&catalog, &old_version, &version)
-                                {
+                                match crate::versions::switch_path(&catalog, &old_version, &version) {
                                     Ok(()) => {
                                         online.invalidate(&catalog);
                                         "Hub теперь открывает актуальный Path"
@@ -266,12 +242,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             status = "Сначала заверши текущее действие";
                             true
                         }
-                        Ok(Command::Remove { ref id })
-                            if id == "native.shell"
-                                && active.is_none()
-                                && !online.busy()
-                                && crate::versions::disable_shell(&catalog).is_err() =>
-                        {
+                        Ok(Command::Remove { ref id }) if id == "native.shell" && active.is_none()
+                            && !online.busy() && crate::versions::disable_shell(&catalog).is_err() => {
                             status = "Не удалось отключить Shell. Удаление отменено.";
                             true
                         }
@@ -289,10 +261,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 let busy = found.as_ref().is_some_and(|(_, arguments)| {
                                     !arguments.contains(&"/silent")
                                         && executable.as_ref().is_some_and(|exe| {
-                                            std::fs::OpenOptions::new()
-                                                .write(true)
-                                                .open(exe)
-                                                .is_err()
+                                            std::fs::OpenOptions::new().write(true).open(exe).is_err()
                                         })
                                 });
                                 match found.filter(|_| !busy).and_then(|(program, arguments)| {
@@ -309,17 +278,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     }
                                     Some(Err(_)) => status = "Не удалось запустить удаление",
                                     None => {
-                                        status =
-                                            "Это приложение удаляется через «Приложения Windows»"
+                                        status = "Это приложение удаляется через «Приложения Windows»"
                                     }
                                 }
                             }
                             true
                         }
                         Ok(Command::Refresh) => true,
-                        Ok(Command::Link { id, enabled })
-                            if crate::runtime_binding::owner(&id).is_some() =>
-                        {
+                        Ok(Command::Link { id, enabled }) if crate::runtime_binding::owner(&id).is_some() => {
                             status = crate::runtime_binding::set(&catalog, &id, enabled)
                                 .unwrap_or("Не удалось сохранить состояние связи.");
                             binding_feedback = Some((status, std::time::Instant::now()));
@@ -353,19 +319,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         Outcome::Waiting => {}
                                         finished => {
                                             if finished == Outcome::Complete {
-                                                clear_stale_registration(
-                                                    active_id,
-                                                    &removal.executable,
-                                                );
+                                                clear_stale_registration(active_id, &removal.executable);
                                             }
                                             status = match finished {
                                                 Outcome::Complete => "Приложение удалено",
-                                                Outcome::TimedOut => {
-                                                    "Очистка файлов не завершена. Повтори попытку позже."
-                                                }
-                                                _ => {
-                                                    "Удаление не завершилось. Закрой приложение и повтори."
-                                                }
+                                                Outcome::TimedOut => "Очистка файлов не завершена. Повтори попытку позже.",
+                                                _ => "Удаление не завершилось. Закрой приложение и повтори.",
                                             };
                                             removing = None;
                                             active = None;
@@ -373,16 +332,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         }
                                     }
                                 } else {
-                                    if !online.queued() {
-                                        status = if ok {
-                                            "Мастер завершил работу"
-                                        } else {
-                                            "Установка отменена или прервана"
-                                        };
-                                    }
-                                    active = None;
-                                    online.installed(&catalog, ok);
-                                    refresh = true;
+                                if !online.queued() {
+                                    status = if ok {
+                                        "Мастер завершил работу"
+                                    } else {
+                                        "Установка отменена или прервана"
+                                    };
+                                }
+                                active = None;
+                                online.installed(&catalog, ok);
+                                refresh = true;
                                 }
                             }
                         }
@@ -481,9 +440,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .filter(|app| crate::versions::uninstaller(app).is_some())
                         .map(|app| &app.id)
                         .collect();
-                    let path_switch = crate::versions::path_switch(&catalog).map(
-                        |p| serde_json::json!({"old_version": p.old_version, "version": p.version}),
-                    );
+                    let path_switch = crate::versions::path_switch(&catalog).map(|p| {
+                        serde_json::json!({"old_version": p.old_version, "version": p.version})
+                    });
                     // Keep the result of the user's click legible during ordinary feed polls,
                     // but do not imply it is a continuously monitored key state.
                     if status.is_empty() {
@@ -613,9 +572,7 @@ mod tests {
     #[test]
     fn public_checks_work_without_a_login_and_respect_opt_out() {
         assert!(Preferences::default().automatic);
-        let p: Preferences =
-            serde_json::from_str(r#"{"list":false,"alphabetical":true,"automatic":false}"#)
-                .unwrap();
+        let p: Preferences = serde_json::from_str(r#"{"list":false,"alphabetical":true,"automatic":false}"#).unwrap();
         assert!(!p.tray && !Preferences::default().tray);
         assert!(!p.automatic);
         let online = online::Online::new(std::env::temp_dir().join("hub-update-tests"));
