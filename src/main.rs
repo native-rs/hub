@@ -12,6 +12,8 @@ mod catalog;
 mod control;
 #[cfg(windows)]
 mod hub_view;
+#[cfg(test)]
+mod official_catalog_review;
 #[cfg(windows)]
 mod online;
 #[cfg(any(windows, test))]
