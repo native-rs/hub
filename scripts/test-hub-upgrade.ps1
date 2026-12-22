@@ -217,7 +217,7 @@ public sealed class HubOriginalWatch : IDisposable {
 # The preceding production releases must survive failed same-family
 # attempts before the normal update. An open read handle on the exact owned
 # payload denies replacement. Do not kill processes, delete files or move roots.
-if ($Baseline -in @('preview-0611','preview-0612','inno-0611','inno-0612','preview-0613','inno-0613')) {
+if ($Baseline -in @('preview-0611','preview-0612','inno-0611','inno-0612','preview-0613','inno-0613','preview-0614','inno-0614')) {
     $exact=Snapshot-Hub
     $hold=[IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try {

@@ -7,7 +7,8 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 67d01a2783b73f288c7a04e0262c3ce936ded147
+  # Installer-only: SDK #48 adds the four original Hub NSIS identities to this destination; runtime SDK pin stays in Cargo.lock.
+  NATIVE_SETUP_REV: f2bd8bb16a50510d8af88d0d6c38cdd4ff277c9b
 jobs:
   desktop:
     outputs:
