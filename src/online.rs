@@ -493,16 +493,20 @@ mod tests {
         assert!(!start.confirmed(&offer, exe, Some(&original), None));
     }
     #[test]
-    #[ignore = "requires official Peek 0.1.1 installed on a disposable Windows runner"]
+    #[ignore = "requires a reviewed official Peek baseline installed on a disposable Windows runner"]
     fn batch_exit_zero_on_unchanged_real_install_is_not_success() {
+        // Fixture inputs are restricted to reviewed, concrete supported Windows packages.
+        let prior = std::env::var("NATIVE_HUB_QA_BATCH_PRIOR").unwrap_or_else(|_| "0.1.1".into());
+        let next = std::env::var("NATIVE_HUB_QA_BATCH_TARGET").unwrap_or_else(|_| "0.1.2".into());
+        assert!(matches!((prior.as_str(), next.as_str()), ("0.1.1", "0.1.2" | "0.1.3") | ("0.1.2", "0.1.3")));
         let c = Catalog::current().unwrap();
         let id = "native.peek";
         let target = versions::target(&c, id).unwrap();
-        assert_eq!(target.version, "0.1.1");
+        assert_eq!(target.version, prior);
         let exe = c.find(id).unwrap().executable;
-        assert_eq!(versions::file_version(&exe).as_deref(), Some("0.1.1"));
+        assert_eq!(versions::file_version(&exe).as_deref(), Some(prior.as_str()));
         let mut offer = crate::releases::test_pack_offer(target);
-        offer.version = "0.1.2".into();
+        offer.version = next;
         let tmp = tempfile::tempdir().unwrap();
         let mut online = Online::new(tmp.path().join("updates"));
         online.queue.push_back(id.to_owned());
@@ -512,7 +516,7 @@ mod tests {
         online.installed(&c, true); // Simulate only the child's exit; actual on-disk installation is untouched.
         assert_eq!(online.outcome(), Some((0, 1)));
         assert_eq!(online.failures.get(id).copied(), Some("Мастер завершился, но новая версия не подтверждена"));
-        assert_eq!(versions::target(&c, id).unwrap().version, "0.1.1");
+        assert_eq!(versions::target(&c, id).unwrap().version, prior);
     }
     #[test]
     fn refresh_retains_previous_snapshot_but_blocks_actions_until_result() {

@@ -1,15 +1,19 @@
 param([Parameter(Mandatory)][ValidateSet('native','msi','exe')][string]$Family,
       [Parameter(Mandatory)][string]$HubSetupFile,
+      [ValidateSet('v0.1.26','v0.1.27')][string]$ReviewedTag='v0.1.26',
       [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or !(($env:GITHUB_EVENT_NAME -ceq 'pull_request') -or ($env:GITHUB_EVENT_NAME -in 'push','workflow_dispatch' -and $env:GITHUB_REF -ceq 'refs/heads/main'))){throw 'Only permitted on the isolated candidate runner'}
 foreach($token in 'GH_TOKEN','GITHUB_TOKEN','NATIVE_GITHUB_TOKEN'){if([Environment]::GetEnvironmentVariable($token)){throw 'Credential must not be present when running product binaries'}}
 $work=Join-Path $env:RUNNER_TEMP 'hub-exact-staged-srez'
 $evidence=Get-Content (Join-Path $work 'proof.json') -Raw | ConvertFrom-Json
+$version=$ReviewedTag.Substring(1)
+$expectedFile=switch($Family){native{"Srez-Preview-Setup-$version-x64.exe"};msi{"Srez-$version-x64.msi"};exe{"SrezSetup-$version-x64.exe"}}
+if($evidence.asset_name -cne $expectedFile){throw 'Reviewed provider family or version does not match the authorized package'}
 $file=(Get-Item -LiteralPath (Join-Path $work $evidence.asset_name)).FullName
 if((Get-Item $file).Length -ne $evidence.asset_bytes -or (Get-FileHash $file).Hash -ine $evidence.asset_sha256){throw 'Staged asset changed after verification'}
 if($Family -ceq 'native'){
-    & "$PSScriptRoot/srez.ps1" -Candidate $file -HubSetupFile $HubSetupFile -ExpectedHubInner $ExpectedHubInner -ReviewedTag 'v0.1.26'
+    & "$PSScriptRoot/srez.ps1" -Candidate $file -HubSetupFile $HubSetupFile -ExpectedHubInner $ExpectedHubInner -ReviewedTag $ReviewedTag
     return
 }
 . "$PSScriptRoot/hub-link-menu.ps1"
@@ -35,7 +39,7 @@ if($Family -ceq 'msi'){
         $p.X=[int]($r.R*422/518);$p.Y=[int]($r.B*363/404)
         if(![NativeHubLinkQa]::ClientToScreen($h,[ref]$p) -or ![NativeHubLinkQa]::SetCursorPos($p.X,$p.Y)){throw 'Cannot reach actual install button'}
         [NativeHubLinkQa]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[NativeHubLinkQa]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-        Wait-ForHubUi { (Test-Path $installed) -and (Get-Item $installed).VersionInfo.ProductVersion -ceq '0.1.26' } 'Wizard did not install expected version' 80000
+        Wait-ForHubUi { (Test-Path $installed) -and (Get-Item $installed).VersionInfo.ProductVersion -ceq $version } 'Wizard did not install expected version' 80000
         Wait-ForHubUi { $wizard.Refresh(); if(!$wizard.HasExited){[void]$wizard.CloseMainWindow()};$wizard.HasExited } 'Wizard did not close normally'
     }finally{$wizard.Dispose()}
 }
@@ -43,7 +47,7 @@ if((Test-Path "$arp\native.Srez.Preview_is1") -or !(Test-Path $installed) -or
    (Get-Item $installed).Length -ne $evidence.installed_exe_bytes -or (Get-FileHash $installed).Hash -ine $evidence.installed_exe_sha256){throw 'Wrong ordinary-family installation'}
 $wi=New-Object -ComObject WindowsInstaller.Installer
 function Read-MsiProperty([string]$name,[object[]]$argsForMsi){ $wi.GetType().InvokeMember($name,[Reflection.BindingFlags]::GetProperty,$null,$wi,$argsForMsi) }
-if((Read-MsiProperty 'ProductState' @($evidence.arp_identity)) -ne 5 -or (Read-MsiProperty 'ProductInfo' @($evidence.arp_identity,'VersionString')) -cne '0.1.26' -or
+if((Read-MsiProperty 'ProductState' @($evidence.arp_identity)) -ne 5 -or (Read-MsiProperty 'ProductInfo' @($evidence.arp_identity,'VersionString')) -cne $version -or
    [IO.Path]::GetFullPath((Read-MsiProperty 'ProductInfo' @($evidence.arp_identity,'InstallLocation'))).TrimEnd('\') -ine $dir){throw 'Ordinary MSI/EXE registration did not match the published product identity'}
 Run-Setup $HubSetupFile '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 $hubExe=Join-Path (Get-ItemProperty "$arp\native.Hub_is1").InstallLocation 'Hub.exe'

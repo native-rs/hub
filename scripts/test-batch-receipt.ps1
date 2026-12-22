@@ -1,6 +1,7 @@
 # Disposable Windows gate, exact Hub candidate, three public companions and the public Pack installer.
 param([Parameter(Mandatory)][string]$HubSetup, [Parameter(Mandatory)][string]$HubBinarySha,
-      [Parameter(Mandatory)][string]$Tests, [Parameter(Mandatory)][string]$HubVersion)
+      [Parameter(Mandatory)][string]$Tests, [Parameter(Mandatory)][string]$HubVersion,
+      [ValidateSet('0.1.1','0.1.2')][string]$Baseline='0.1.1')
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or !$env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
    $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or !(($env:GITHUB_EVENT_NAME -ceq 'pull_request') -or ($env:GITHUB_REF -ceq 'refs/heads/main' -and $env:GITHUB_EVENT_NAME -in @('push','workflow_dispatch'))) -or ![Environment]::UserInteractive) {
@@ -19,12 +20,11 @@ $base=[Environment]::GetFolderPath('LocalApplicationData')
 $menu=Join-Path ([Environment]::GetFolderPath('Programs')) 'native.'
 $core=Join-Path $base 'native\core\settings.v1.json'
 $prefs=Join-Path $base 'native\native.hub\catalog.json'
-$spec=@{
-    'peek'=@('d35b6a3d3c2e26ce9936fdea87e94523013382f8639ede0bf2bcf4f78682156a','1242a78a9ffff91a0fde6292ad88567f18b58164808ddc8c69ed0cff37a80232','64cdf1a02c19fbb32f74bb280bbe1d14de9c211c8f156259b67d93c26546dbcb','155a8e2fcfb82e498003592ce980150505b97788c886ec01135c9495d93b294e')
-    'find'=@('833b4f47820666200fd21941345a73dc6b52eb10df1a4c87786018669967ba6a','7c64be9b554f01cbb74429f28e89d42732cb93cc0c8003bee8955bb9a9e5b6e7','7268112b04f0cc4912069f06ce5ad3283255219cbc1a6c9ae6d587ed1be0f0f0','53823b56f95dfeb74e67a7b8a46051389d53bd2de4c3f71a029d69632890b530')
-    'disk'=@('de3fa63f43f05ada82c4a110adc230e71adfffcb9c232efdd0c42732ce64bf38','a03974698d36170403cbfd71acfaa83b4c69e2d5353e898fb1f4037db828d933','6e0b2c169d3979892cf1c25ac6417adab7b2f39f1bfd6d809c47fe00f3602600','5dc48702d3747fb785e67dd4319b2c3d789a6c56deb45c9cbba440d359e2a78f')
-}
-$target=[ordered]@{run=$env:GITHUB_RUN_ID; result='not reached'; hub=$HubVersion; published_release='light-v0.3.7'; gates=[ordered]@{}}
+$witness=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'qa-live-binding/public-companion-versions.json') | ConvertFrom-Json -AsHashtable
+$latest='0.1.2'
+$prior=$witness[$Baseline];$latestInfo=$witness[$latest]
+if(!$prior -or !$latestInfo -or ([version]$Baseline -ge [version]$latest)){throw 'Expected exact earlier tested public baseline'}
+$target=[ordered]@{run=$env:GITHUB_RUN_ID; result='not reached'; hub=$HubVersion; from=$Baseline; published_release=$latestInfo.tag; gates=[ordered]@{}}
 function Sha($f){(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()}
 function Setup([string]$name,[string]$known,[string]$url) {
     $out=Join-Path $env:RUNNER_TEMP $name
@@ -59,7 +59,18 @@ function Pack-State([string]$Version,[string]$ExpectedPayload) {
        (Sha $exe) -cne $ExpectedPayload -or [IO.File]::ReadAllText($marker).TrimEnd() -ine $exe){throw 'Wrong installed version / package / registration of Pack'}
     $shell=New-Object -ComObject WScript.Shell
     $links=@(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Filter '*Pack*.lnk' -Recurse -File | Where-Object {$shell.CreateShortcut($_.FullName).TargetPath -ieq $exe})
-    if($links.Count -ne 1 -or $links[0].FullName -ine (Join-Path $menu 'Pack Preview.lnk')){throw 'Expected one original Pack Start shortcut'}
+    # The SDK requests Programs/native./Pack Preview.lnk. Win32 can return the
+    # directory as "native" when enumerated from Programs (trailing DOT normalization).
+    # Verify a single link, its exact filename, the direct parent, its real target
+    # and identical before/after FullName, not the spelling of an alias.
+    $programs=[Environment]::GetFolderPath('Programs')
+    $names=@($links | ForEach-Object {$_.FullName})
+    if($links.Count -ne 1){throw "Expected ONE Start shortcut targeting exact Pack EXE; matching links: [$($names -join '; ')]"}
+    $rel=[IO.Path]::GetRelativePath($programs,$links[0].FullName)
+    if($links[0].Name -cne 'Pack Preview.lnk' -or $rel -notin @('native/Pack Preview.lnk','native./Pack Preview.lnk','native\Pack Preview.lnk','native.\Pack Preview.lnk')){
+        throw "Unexpected Pack Start shortcut path under Programs: [$rel]"
+    }
+    Write-Host "Verified single Pack Start shortcut [$rel] points to [$exe] on $Version"
     return @{dir=$dir;exe=$exe;link=$links[0].FullName}
 }
 Add-Type -AssemblyName System.Drawing
@@ -147,9 +158,9 @@ try {
     $note=@{}
     foreach($n in 'Peek','Find','Disk'){
         $slug=$n.ToLowerInvariant()
-        $name="$n-Preview-Setup-0.1.1-x64.exe"
-        Setup $name $spec[$slug][0] "https://github.com/native-rs/path/releases/download/light-v0.3.6/$name"
-        $dir=Installed $n '0.1.1' $spec[$slug][1]
+        $name="$n-Preview-Setup-$Baseline-x64.exe"
+        Setup $name $prior[$slug].setupSha "https://github.com/native-rs/path/releases/download/$($prior.tag)/$name"
+        $dir=Installed $n $Baseline $prior[$slug].peSha
         $note[$slug]=Join-Path $dir 'user-note.txt'
         [IO.File]::WriteAllText($note[$slug],'fixture data to retain')
     }
@@ -162,7 +173,9 @@ try {
     [IO.File]::WriteAllText($prefs,'{"list":true,"alphabetical":false,"automatic":false,"tray":false,"theme":"light"}')
     $prevPrefs=Sha $prefs
     $script:keyboard=New-Object -ComObject WScript.Shell
-    # Simulate the child exit status only; check against the actual unchanged 0.1.1 install.
+    # Simulate only an installer exit; verify that unchanged official files remain a failure.
+    $env:NATIVE_HUB_QA_BATCH_PRIOR=$Baseline
+    $env:NATIVE_HUB_QA_BATCH_TARGET=$latest
     $testLog=@(& $Tests batch_exit_zero_on_unchanged_real_install_is_not_success --ignored --nocapture 2>&1)
     Write-Output $testLog
     if($LASTEXITCODE -or !(($testLog -join ' ') -match '1 passed;')){throw 'False-success regression not exercised'}
@@ -188,13 +201,14 @@ try {
     $confirm=Find-Button $w $true 'live-confirm-pack-and-companions'
     if(!$confirm.X){throw 'No confirmation action found after clicking the batch offer'}
     Click $w $confirm
+    $expectedVersions=@($latest,$latest,$latest,'0.3.6') -join ','
     $until=[DateTime]::UtcNow.AddSeconds(145)
     do {
         Start-Sleep -Milliseconds 950
         $versions=@(foreach($n in 'Peek','Find','Disk','Pack'){(Get-ItemProperty -LiteralPath (Join-Path $arpBase "native.$n.Preview_is1")).DisplayVersion})
-    } until(($versions -join ',') -ceq '0.1.2,0.1.2,0.1.2,0.3.6' -or [DateTime]::UtcNow -gt $until)
+    } until(($versions -join ',') -ceq $expectedVersions -or [DateTime]::UtcNow -gt $until)
     $frame=Shot $w 'updated-in-place';$frame.Dispose()
-    if(($versions -join ',') -cne '0.1.2,0.1.2,0.1.2,0.3.6'){throw ('Hub did not apply all four remote installers; versions '+($versions -join ','))}
+    if(($versions -join ',') -cne $expectedVersions){throw ('Hub did not apply all four remote installers; versions '+($versions -join ','))}
     # Catch the visible completion message as the last installer exits; verify outside the app.
     for($i=0;$i -lt 24;$i++){
         $frame=Shot $w ("result-{0:D2}" -f $i);$frame.Dispose()
@@ -202,11 +216,11 @@ try {
     }
     foreach($n in 'Peek','Find','Disk'){
         $slug=$n.ToLowerInvariant()
-        $dir=Installed $n '0.1.2' $spec[$slug][2]
-        if((Sha (Join-Path $dir 'native.json')) -cne $spec[$slug][3] -or [IO.File]::ReadAllText($note[$slug]) -cne 'fixture data to retain'){
+        $dir=Installed $n $latest $latestInfo[$slug].peSha
+        if((Sha (Join-Path $dir 'native.json')) -cne $latestInfo[$slug].manifestSha -or [IO.File]::ReadAllText($note[$slug]) -cne 'fixture data to retain'){
           throw "Hash or retained fixture file mismatch: $n"
         }
-        $target.gates[$n]=[ordered]@{version='0.1.2';exact_payload=$spec[$slug][2];retained_user_file=$true}
+        $target.gates[$n]=[ordered]@{from=$Baseline;version=$latest;exact_payload=$latestInfo[$slug].peSha;manifest=$latestInfo[$slug].manifestSha;retained_user_file=$true}
     }
     $afterPack=Pack-State '0.3.6' '761a442ad62ea392a29aa63434d1179c51b2492f2c3c283e3b949c688cc8c9d9'
     if($afterPack.link -ine $priorPack.link -or $afterPack.exe -ine $priorPack.exe -or [IO.File]::ReadAllText($packNote) -cne 'keep me during real Hub update'){throw 'Pack was installed alongside the original or lost user files/shortcut'}

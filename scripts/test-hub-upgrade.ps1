@@ -63,7 +63,16 @@ function Invoke-Installer([string]$File, [string]$Options) {
     $p = Start-Process -FilePath $File -ArgumentList $Options -PassThru
     $null = $p.Handle
     if (!$p.WaitForExit(180000)) { throw "Timed out: $File" }
-    if ($p.ExitCode -ne 0) { throw "Exit code $($p.ExitCode): $File" }
+    if ($p.ExitCode -ne 0) {
+        # The upgrade fixture runs in a newly-created disposable Windows profile.
+        # Report native-setup's OWN terminal diagnosis rather than a generic exit code.
+        $log=Join-Path $env:LOCALAPPDATA 'native/setup/native.hub.log'
+        if(Test-Path -LiteralPath $log -PathType Leaf){
+            Write-Host 'native.hub setup log (last 12 lines):'
+            Get-Content -LiteralPath $log -Tail 12 | ForEach-Object {Write-Host $_}
+        }
+        throw "Exit code $($p.ExitCode): $File; baseline=$Baseline"
+    }
 }
 function Get-HubKeys {
     Get-ChildItem -LiteralPath $uninstall -ErrorAction SilentlyContinue |

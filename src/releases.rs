@@ -415,6 +415,10 @@ fn stage(
 }
 
 #[cfg(test)]
+#[path = "releases/held_companions_qa.rs"]
+mod held_companions_qa;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};

@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Candidate,
     [Parameter(Mandatory)][string]$HubSetupFile,
-    [ValidateSet('v0.1.25','v0.1.26')][string]$ReviewedTag='v0.1.25',
+    [ValidateSet('v0.1.25','v0.1.26','v0.1.27')][string]$ReviewedTag='v0.1.25',
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner
 )
 $ErrorActionPreference='Stop'
@@ -134,7 +134,7 @@ try {
     '{"automatic":false,"alphabetical":false,"list":true,"theme":"light"}' | Set-Content -LiteralPath $prefs -Encoding utf8NoBOM
     $hub=Open-InstalledHubLink $hubExe $out
     Start-Sleep -Milliseconds 4500
-    if($ReviewedTag -ceq 'v0.1.26'){
+    if($ReviewedTag -cin @('v0.1.26','v0.1.27')){
         # A local ownership-record mismatch is not authority for an ACK.
         $pub=(Get-ItemProperty $arpKey).Publisher
         try {

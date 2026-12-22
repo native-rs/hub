@@ -4,11 +4,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+# Only an obsolete head of the *same* PR may be cancelled. A main publication and its
+# post-public self-updates have their own run group and must always finish.
+concurrency:
+  group: hub-receipts-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
   # Installer-only: SDK #48 adds the four original Hub NSIS identities to this destination; runtime SDK pin stays in Cargo.lock.
-  NATIVE_SETUP_REV: f2bd8bb16a50510d8af88d0d6c38cdd4ff277c9b
+  NATIVE_SETUP_REV: 4bb2c1512dc9b81a4a42f7130f63124577e41047
 jobs:
   desktop:
     outputs:
