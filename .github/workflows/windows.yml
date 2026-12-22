@@ -482,6 +482,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      published_version: ${{ steps.publication.outputs.version }}
+      native_sha: ${{ steps.publication.outputs.native_sha }}
+      inno_sha: ${{ steps.publication.outputs.inno_sha }}
     concurrency:
       group: preview-publish
       cancel-in-progress: false
@@ -498,6 +502,7 @@ jobs:
           name: native-hub-setup
           path: publish/stable
       - name: Publish both verified Windows installer families
+        id: publication
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -567,3 +572,52 @@ jobs:
             ' "$RUNNER_TEMP/published.json" > /dev/null
           done
           gh release view "$tag" --json url,assets,isPrerelease,isDraft
+          {
+            echo "version=$version"
+            echo "native_sha=$(sha256sum "$asset" | cut -d ' ' -f1)"
+            echo "inno_sha=$(sha256sum "$stable" | cut -d ' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+
+  public-self-update-0615:
+    needs: [desktop, preview]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preview.outputs.published_version == '0.6.15'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [stable, preview]
+        baseline: ['0.6.13', '0.6.14']
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Update the actual public old Hub through its own graphical installer
+        shell: pwsh
+        env:
+          FAMILY: ${{ matrix.family }}
+          BASELINE: ${{ matrix.baseline }}
+          SETUP_SHA: ${{ matrix.family == 'preview' && needs.preview.outputs.native_sha || needs.preview.outputs.inno_sha }}
+          HUB_SHA: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: ./scripts/test-public-hub-0615.ps1 -Family $env:FAMILY -OldVersion $env:BASELINE -SourceCommit $env:GITHUB_SHA -SetupSha256 $env:SETUP_SHA -HubPeSha256 $env:HUB_SHA
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: public-self-update-${{ matrix.baseline }}-${{ matrix.family }}
+          path: public-hub-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
+  public-feed-after-publication:
+    needs: preview
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preview.outputs.published_version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Verify the public user-facing catalog and both exact Hub offers after publication
+        env:
+          EXPECTED_PUBLIC_HUB_VERSION: ${{ needs.preview.outputs.published_version }}
+        run: cargo test --locked verify_public_cohort_assets -- --ignored --nocapture

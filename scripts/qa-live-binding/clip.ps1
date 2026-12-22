@@ -1,5 +1,5 @@
 # Verify actual Hub card integration against the exact Windows Clip payload.
-param([Parameter(Mandatory)][string]$ProviderSetupFile,[Parameter(Mandatory)][string]$HubSetupFile,[Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner)
+param([Parameter(Mandatory)][string]$ProviderSetupFile,[Parameter(Mandatory)][string]$HubSetupFile,[ValidatePattern('^v\d+\.\d+\.\d+$')][string]$ReviewedTag='v0.9.8',[Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner)
 $ErrorActionPreference='Stop'
 if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable Windows fixture only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -105,9 +105,11 @@ $hubSetup=(Resolve-Path $HubSetupFile).Path
 $clipSetup=(Resolve-Path $ProviderSetupFile).Path
 $out=(New-Item -ItemType Directory -Force candidate-hub-clip-evidence).FullName
 if (Test-Path (Join-Path $env:LOCALAPPDATA 'native')) {throw 'Expected clean hosted fixture'}
-if ((Get-FileHash $clipSetup -Algorithm SHA256).Hash -ine '278f65fef4d8cad35528f3f36bb880b2e1aa5dec1d237813582628ebaefef40a') { throw 'Wrong Clip artifact' }
+# Only a unique release already present in the compiled review table is eligible.
+$proof=@((Get-Content assets/runtime-binding.v1.json -Raw|ConvertFrom-Json).rows|Where-Object {$_.component -ceq 'native.clip' -and $_.tag -ceq $ReviewedTag})
+if ($proof.Count -ne 1 -or (Get-Item $clipSetup).Length -ne $proof[0].asset_bytes -or (Get-FileHash $clipSetup -Algorithm SHA256).Hash -ine $proof[0].asset_sha256) { throw 'Wrong Clip artifact' }
 Run-Setup $clipSetup @('/silent')
-if ((Get-FileHash $exe -Algorithm SHA256).Hash -ine '8ab600d2445fc30b51e7e5814540517382b6c041420f3c7684b379cf338cb0fd') {throw 'Wrong installed Clip'}
+if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Clip.Preview_is1').DisplayVersion -cne $ReviewedTag.Substring(1) -or (Get-Item $exe).Length -ne $proof[0].exe_bytes -or (Get-FileHash $exe -Algorithm SHA256).Hash -ine $proof[0].exe_sha256) {throw 'Wrong installed Clip'}
 Run-Setup $hubSetup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
 $arp='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub_is1'
 $hubExe=Join-Path (Get-ItemProperty $arp).InstallLocation 'Hub.exe'

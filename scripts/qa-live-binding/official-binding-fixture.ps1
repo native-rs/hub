@@ -38,8 +38,8 @@ $file=Join-Path $env:RUNNER_TEMP $pkg
 Invoke-WebRequest -Uri "https://github.com/$($p.repo)/releases/download/$tag/$pkg" -OutFile $file -TimeoutSec 120 -MaximumRetryCount 2
 if(($exactSize -gt 0 -and (Get-Item -LiteralPath $file).Length -ne $exactSize) -or (Get-FileHash -LiteralPath $file).Hash -ine $pin){throw 'Official installer bytes did not match'}
 if(!$Provider.EndsWith('-old')){
-  if($tool -eq 'clip') { & "$PSScriptRoot/clip.ps1" -ProviderSetupFile $file -HubSetupFile $setup -ExpectedHubInner $HubBinarySha }
-  else { & "$PSScriptRoot/srez.ps1" -Candidate $file -HubSetupFile $setup -ExpectedHubInner $HubBinarySha }
+  if($tool -eq 'clip') { & "$PSScriptRoot/clip.ps1" -ProviderSetupFile $file -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha }
+  else { & "$PSScriptRoot/srez.ps1" -Candidate $file -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha }
   return
 }
 

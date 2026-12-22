@@ -706,6 +706,11 @@ mod tests {
             let o = c.check(&t).unwrap_or_else(|e| panic!("{} feed: {e}", t.id))
                 .unwrap_or_else(|| panic!("{}: no public Windows installer", t.id));
             assert!(o.fresh, "{} is not offered for a clean install", t.id);
+            if t.id == "native.hub" {
+                if let Ok(expected) = std::env::var("EXPECTED_PUBLIC_HUB_VERSION") {
+                    assert_eq!(o.version, expected, "public feed did not select the released Hub");
+                }
+            }
             let f = c.download(&o, dir.path(), &AtomicBool::new(false), |_| {})
                 .unwrap_or_else(|e| panic!("{} / {}: {e}", t.id, o.name));
             assert_eq!(f.offer.asset, o.asset);
