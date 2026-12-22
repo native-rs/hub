@@ -1,12 +1,20 @@
 # Only used by the guarded disposable Windows batch fixture. No Windows associations,
 # shell-session registration or downloaded scripts. Path itself is the fixed official .75.
-function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence) {
+function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence,[string]$AlreadyVerifiedPath) {
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-    $name='Path-Rebuilt-Preview-Setup-0.3.75.exe'
-    Setup $name 'cb0da5a6bae1975ab33027473b79d458fcc62f6b949147094796307c125429a3' "https://github.com/native-rs/path/releases/download/v0.3.75/$name"
+    if($AlreadyVerifiedPath){
+        # The enclosing physical Hub batch independently verified the exact installed .78 payload.
+        $pathExe=$AlreadyVerifiedPath;$expectedVersion='0.3.78'
+    }else{
+        $name='Path-Rebuilt-Preview-Setup-0.3.75.exe'
+        Setup $name 'cb0da5a6bae1975ab33027473b79d458fcc62f6b949147094796307c125429a3' "https://github.com/native-rs/path/releases/download/v0.3.75/$name"
+        $expectedVersion='0.3.75';$pathExe=$null
+    }
     $k=Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Path.Rebuilt.Preview_is1'
-    $pathExe=Join-Path $k.InstallLocation 'current\Path.exe'
-    if($k.DisplayVersion -cne '0.3.75' -or (Get-Item $pathExe).VersionInfo.ProductVersion -cne '0.3.75'){throw 'Not the pinned official Path'}
+    $actual=[IO.Path]::GetFullPath((Join-Path $k.InstallLocation 'current/Path.exe'))
+    if($pathExe -and $pathExe -ine $actual){throw 'Full Path install root changed before route test'}
+    $pathExe=$actual
+    if($k.DisplayVersion -cne $expectedVersion -or (Get-Item $pathExe).VersionInfo.ProductVersion -cne $expectedVersion){throw 'Not the exact verified full Path'}
     $keys=New-Object -ComObject WScript.Shell
     foreach($mode in 'disabled','enabled'){
         if ($mode -eq 'enabled') {

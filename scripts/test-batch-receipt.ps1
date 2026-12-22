@@ -1,7 +1,7 @@
 # Disposable Windows gate, exact Hub candidate, three public companions and the public Pack installer.
 param([Parameter(Mandatory)][string]$HubSetup, [Parameter(Mandatory)][string]$HubBinarySha,
       [Parameter(Mandatory)][string]$Tests, [Parameter(Mandatory)][string]$HubVersion,
-      [ValidateSet('0.1.1','0.1.2')][string]$Baseline='0.1.1')
+      [ValidateSet('0.1.1','0.1.2')][string]$Baseline='0.1.1', [switch]$IncludeFullPath)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or !$env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
    $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or !(($env:GITHUB_EVENT_NAME -ceq 'pull_request') -or ($env:GITHUB_REF -ceq 'refs/heads/main' -and $env:GITHUB_EVENT_NAME -in @('push','workflow_dispatch'))) -or ![Environment]::UserInteractive) {
@@ -21,7 +21,7 @@ $menu=Join-Path ([Environment]::GetFolderPath('Programs')) 'native.'
 $core=Join-Path $base 'native\core\settings.v1.json'
 $prefs=Join-Path $base 'native\native.hub\catalog.json'
 $witness=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'qa-live-binding/public-companion-versions.json') | ConvertFrom-Json -AsHashtable
-$latest='0.1.2'
+$latest='0.1.3'
 $prior=$witness[$Baseline];$latestInfo=$witness[$latest]
 if(!$prior -or !$latestInfo -or ([version]$Baseline -ge [version]$latest)){throw 'Expected exact earlier tested public baseline'}
 $target=[ordered]@{run=$env:GITHUB_RUN_ID; result='not reached'; hub=$HubVersion; from=$Baseline; published_release=$latestInfo.tag; gates=[ordered]@{}}
@@ -169,6 +169,19 @@ try {
     $priorPack=Pack-State '0.3.5' '6f667684cf4f15f81e6006a60a84914ede0cbdee29c905266e0e578a668094c0'
     $packNote=Join-Path $priorPack.dir 'user-note-to-preserve.txt'
     [IO.File]::WriteAllText($packNote,'keep me during real Hub update')
+    if($IncludeFullPath){
+        . "$PSScriptRoot/qa-live-binding/full-path-batch.ps1"
+        $pathDocs=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'qa-live-binding/public-full-path-versions.json')|ConvertFrom-Json -AsHashtable
+        $oldPath=$pathDocs['0.3.77'];$newPath=$pathDocs['0.3.78']
+        if(!$oldPath -or !$newPath){throw 'Missing exact published Path release identities'}
+        Confirm-PublicFullPath '0.3.78' $newPath
+        $name='Path-Rebuilt-Preview-Setup-0.3.77.exe'
+        Setup $name $oldPath.setupSha "https://github.com/native-rs/path/releases/download/v0.3.77/$name"
+        $beforePath=Get-InstalledFullPath '0.3.77' $oldPath.peSha
+        [IO.File]::AppendAllText($beforePath.settings,[Environment]::NewLine + '# Hub upgrade must retain this user setting.' + [Environment]::NewLine)
+        if((Get-Item $beforePath.exe).Length -ne $oldPath.peSize){throw 'Wrong old full Path size'}
+        $pathCfg=Sha $beforePath.settings
+    }
     $null=New-Item -ItemType Directory -Force (Split-Path $prefs)
     [IO.File]::WriteAllText($prefs,'{"list":true,"alphabetical":false,"automatic":false,"tray":false,"theme":"light"}')
     $prevPrefs=Sha $prefs
@@ -201,14 +214,17 @@ try {
     $confirm=Find-Button $w $true 'live-confirm-pack-and-companions'
     if(!$confirm.X){throw 'No confirmation action found after clicking the batch offer'}
     Click $w $confirm
-    $expectedVersions=@($latest,$latest,$latest,'0.3.6') -join ','
-    $until=[DateTime]::UtcNow.AddSeconds(145)
+    $tracked=@('native.Peek.Preview_is1','native.Find.Preview_is1','native.Disk.Preview_is1','native.Pack.Preview_is1')
+    $expected=@($latest,$latest,$latest,'0.3.6')
+    if($IncludeFullPath){$tracked+='native.Path.Rebuilt.Preview_is1';$expected+='0.3.78'}
+    $expectedVersions=$expected -join ','
+    $until=[DateTime]::UtcNow.AddSeconds(230)
     do {
         Start-Sleep -Milliseconds 950
-        $versions=@(foreach($n in 'Peek','Find','Disk','Pack'){(Get-ItemProperty -LiteralPath (Join-Path $arpBase "native.$n.Preview_is1")).DisplayVersion})
+        $versions=@(foreach($key in $tracked){(Get-ItemProperty -LiteralPath (Join-Path $arpBase $key)).DisplayVersion})
     } until(($versions -join ',') -ceq $expectedVersions -or [DateTime]::UtcNow -gt $until)
     $frame=Shot $w 'updated-in-place';$frame.Dispose()
-    if(($versions -join ',') -cne $expectedVersions){throw ('Hub did not apply all four remote installers; versions '+($versions -join ','))}
+    if(($versions -join ',') -cne $expectedVersions){throw ('Hub did not apply the expected public installers; found: '+($versions -join ','))}
     # Catch the visible completion message as the last installer exits; verify outside the app.
     for($i=0;$i -lt 24;$i++){
         $frame=Shot $w ("result-{0:D2}" -f $i);$frame.Dispose()
@@ -225,13 +241,22 @@ try {
     $afterPack=Pack-State '0.3.6' '761a442ad62ea392a29aa63434d1179c51b2492f2c3c283e3b949c688cc8c9d9'
     if($afterPack.link -ine $priorPack.link -or $afterPack.exe -ine $priorPack.exe -or [IO.File]::ReadAllText($packNote) -cne 'keep me during real Hub update'){throw 'Pack was installed alongside the original or lost user files/shortcut'}
     $target.gates.Pack=[ordered]@{from='0.3.5';version='0.3.6';installed_sha256=(Sha $afterPack.exe);retained_user_file=$true;original_shortcut=$true;one_registration=$true}
+    $routedPath=$null
+    if($IncludeFullPath){
+        $afterPath=Get-InstalledFullPath '0.3.78' $newPath.peSha
+        if($afterPath.exe -ine $beforePath.exe -or $afterPath.shortcut -ine $beforePath.shortcut -or (Get-Item $afterPath.exe).Length -ne $newPath.peSize -or (Sha $afterPath.settings) -ine $pathCfg){
+            throw 'Full Path installed alongside existing copy or replaced user data / shortcut'
+        }
+        $routedPath=$afterPath.exe
+        $target.gates.Path=@{from='0.3.77';version='0.3.78';installed_sha256=(Sha $afterPath.exe);settings_unchanged=$true;shortcut_unchanged=$true;one_registration=$true}
+    }
     if((Sha $hubExe) -cne $hubHash -or (Sha $prefs) -cne $prevPrefs) {throw 'Hub itself or its preferences changed'}
     Start-Sleep -Seconds 4
     Raise $w
     $keyboard.SendKeys('{F5}')
     Start-Sleep -Seconds 14
     $again=Find-Button $w $false 'live-recheck-no-batch'
-    if($again.X){throw 'The four repeat update offers should be gone'}
+    if($again.X){throw 'No installed component should still offer this same update'}
     if(!(Test-Path -LiteralPath $flag -PathType Leaf) -or (Sha $flag) -cne $beforeFlag){throw 'Updating re-enabled the Peek integration'}
     # Launch by the installed shortcut with one regular file, still unlinked and without Path/Shell.
     $txt=Join-Path $env:RUNNER_TEMP 'native-standalone-peek.txt'
@@ -246,13 +271,14 @@ try {
     [void]$peek[0].CloseMainWindow()
     if (!$peek[0].WaitForExit(6000)){throw 'Could not close the verified standalone Peek'}
     $target.gates.standalone_while_unlinked=$true
+    $target.gates.path_initially_absent=(-not $IncludeFullPath)
     . "$PSScriptRoot/qa-live-binding/peek-after-batch.ps1"
-    Test-PeekAfterBatch $hub $hubExe $peekExe $txt $flag $evidence
+    Test-PeekAfterBatch $hub $hubExe $peekExe $txt $flag $evidence $routedPath
     $target.gates.peek_disabled_path_fallback=$true
     $target.gates.peek_enabled_path_provider=$true
     $target.gates.recheck_no_batch=$true
     $target.result='PASS'
-    Write-Host 'PASS actual public Hub: F5, updates, batch confirmation, four verified payloads installed in-place, recheck.'
+    Write-Host 'PASS actual public Hub: F5, updates, batch confirmation, all expected published payloads installed in-place, recheck.'
 } catch {
     $target.error=$_.Exception.Message
     if($script:proc -and $script:proc.MainWindowHandle){

@@ -226,6 +226,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 18
     permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ["0.1.1", "0.1.2"]
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
@@ -236,16 +240,17 @@ jobs:
       - name: Real Hub F5 and batch; preserve disabled-link standalone mode
         shell: pwsh
         env:
+          BASELINE: ${{ matrix.baseline }}
           HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
         run: |
           $setup=@(Get-ChildItem candidate/Hub-Setup-*-x64.exe)
           if ($setup.Count -ne 1 -or $setup[0].Name -notmatch '^Hub-Setup-([0-9]+\.[0-9]+\.[0-9]+)-x64\.exe$') { throw 'Expected exact single standard candidate' }
           $version=$Matches[1]
-          & ./scripts/test-batch-receipt.ps1 -HubSetup $setup[0].FullName -HubBinarySha $env:HUB_BINARY -Tests (Get-Item verified-tests/hub-removal-tests.exe).FullName -HubVersion $version
+          & ./scripts/test-batch-receipt.ps1 -HubSetup $setup[0].FullName -HubBinarySha $env:HUB_BINARY -Tests (Get-Item verified-tests/hub-removal-tests.exe).FullName -HubVersion $version -Baseline $env:BASELINE
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: verified-batch-and-standalone
+          name: verified-batch-and-standalone-${{ matrix.baseline }}
           path: ${{ runner.temp }}/live-companion-hub-proof
           retention-days: 7
 
@@ -255,11 +260,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ["0.1.1", "0.1.2"]
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v5
-        with: { name: verified-batch-and-standalone, path: proof }
+        with:
+          name: verified-batch-and-standalone-${{ matrix.baseline }}
+          path: proof
       - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
       - run: /usr/bin/python3 scripts/check-batch-result.py proof
 

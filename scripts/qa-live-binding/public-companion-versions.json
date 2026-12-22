@@ -31,5 +31,23 @@
       "peSha": "6e0b2c169d3979892cf1c25ac6417adab7b2f39f1bfd6d809c47fe00f3602600",
       "manifestSha": "5dc48702d3747fb785e67dd4319b2c3d789a6c56deb45c9cbba440d359e2a78f"
     }
+  },
+  "0.1.3": {
+    "tag": "light-v0.3.8",
+    "peek": {
+      "setupSha": "3f0df10627c54c9c3f80deb0eeda25b1031005ffffbc1089a537a4c6beb5e5fc",
+      "peSha": "5780137cbacd9ecd072d975441e86a4b2bc0aca525a1a95d52595526e4b2a72a",
+      "manifestSha": "964708a403b4ea31f49e46403b16d4a76c02321e348c7675a13eb9d72d22803b"
+    },
+    "find": {
+      "setupSha": "4b5e666c03966def3414679dcee3bfa09690f29377b17d7c629d489d645c0a8d",
+      "peSha": "936e2a0b240f80957fc0de606e11efc1592d32fba189ba35515fee4a70300a4f",
+      "manifestSha": "0f6362d4abdb40c1ae2654f2303f418f1dfed137c3d80a728b58ceea0879de04"
+    },
+    "disk": {
+      "setupSha": "0699f8040656d3ae9471ab54155f726d8a2c8402f35ea80870c7c76955ebdc82",
+      "peSha": "530bb08f4f30cf95cecc60ce1d699452db3d11161da9e619829c85ac38325a5a",
+      "manifestSha": "727e627e9faa3002020d75caf2c4ef0d78dbca9df5b92b9ce9cc527cfebeef62"
+    }
   }
 }
