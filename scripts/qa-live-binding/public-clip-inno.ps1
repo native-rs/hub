@@ -38,6 +38,7 @@ if($row.DisplayVersion -cne $v -or $row.Publisher -cne 'native.' -or $row.Instal
    !(Test-Path $exe -PathType Leaf) -or (Test-Path "$arp\native.Clip.Preview_is1") -or
    [IO.File]::ReadAllText($marker).TrimEnd() -ine $exe){throw 'Wrong parent installation, family, version or path'}
 $before=(Get-FileHash $exe).Hash
+if($other.exe_sha256 -and ($before -ine $other.exe_sha256 -or (Get-Item $exe).Length -ne $other.exe_bytes)){throw "Ordinary Clip did not install its independently witnessed PE"}
 Install-Quiet $HubSetupFile
 $hubExe=Join-Path (Get-ItemProperty "$arp\native.Hub_is1").InstallLocation 'Hub.exe'
 if((Get-FileHash $hubExe).Hash -ine $ExpectedHubInner){throw 'Wrong candidate Hub'}

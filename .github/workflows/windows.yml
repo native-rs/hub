@@ -311,6 +311,13 @@ jobs:
       fail-fast: false
       matrix:
         provider: [clip, srez, clip-old, srez-old, clip-inno]
+        include:
+          - provider: clip-099
+            fixture: clip
+            tag: v0.9.9
+          - provider: clip-inno-099
+            fixture: clip-inno
+            tag: v0.9.9
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
@@ -319,12 +326,15 @@ jobs:
       - name: Use the installed Hub and exact official provider packages
         shell: pwsh
         env:
-          OWNER: ${{ matrix.provider }}
+          OWNER: ${{ matrix.fixture || matrix.provider }}
+          REVIEWED_TAG: ${{ matrix.tag }}
           HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           $p=(Get-Item -LiteralPath "candidate/Hub-Setup-$version-x64.exe").FullName
-          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $p -HubBinarySha $env:HUB_BINARY
+          $q=@()
+          if($env:REVIEWED_TAG){$q=@('-ReviewedTag',$env:REVIEWED_TAG)}
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $p -HubBinarySha $env:HUB_BINARY @q
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v5
         if: always()

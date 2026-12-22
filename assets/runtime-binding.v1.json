@@ -74,6 +74,30 @@
       "attestation_job": 156243916157,
       "attestation_artifact": 17370216379,
       "attestation_sha256": "ab3e473e6c9e90fa9143510513a59dd5a31072a1d6dc6c96c83e13b1884f01ca"
+    },
+    {
+      "component": "native.clip",
+      "protocol": "windows.clipboard.sync.v1",
+      "repo": "native-rs/clip",
+      "repo_id": 1491166842,
+      "release_id": 492432804,
+      "tag": "v0.9.9",
+      "commit": "46c0f10d9ba7add516deab6d0b68b530caea95bc",
+      "prerelease": false,
+      "family": "native-setup",
+      "arp": "native.Clip.Preview_is1",
+      "publisher": "native.",
+      "asset": "Clip-Preview-Setup-0.9.9-x64.exe",
+      "asset_id": 920295245,
+      "asset_bytes": 6546025,
+      "asset_sha256": "c20117c8e910a037913f87cccf65cae86dce2ebce2962dc21abb96fe7a1b2ce2",
+      "exe": "Buffer.exe",
+      "exe_bytes": 17687552,
+      "exe_sha256": "873e8d74871952db3d52f636c56b4649895def316f7c8bc33114ecedd23e68cb",
+      "attestation_run": 51003831180,
+      "attestation_job": 157463094102,
+      "attestation_artifact": 17523274747,
+      "attestation_sha256": "90f91fc4c36d4532317b209c3cab08255a2556655491b838aa92ea12da79aaa3"
     }
   ]
 }

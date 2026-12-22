@@ -25,6 +25,9 @@ extra = {"stage-native": {**current, "05-rejected-owner-mismatch": ("состо�
          "stage-msi": old, "stage-exe": old}
 providers = extra if sys.argv[2:] == ["--staged"] else {
     k: (old if k.endswith(("-old", "-inno")) else current) for k in ("clip", "srez", "clip-old", "srez-old", "clip-inno")}
+if not sys.argv[2:]:
+    providers["clip-099"] = {**current, "05-rejected-owner-mismatch": ("состояние", "не подтверждено")}
+    providers["clip-inno-099"] = old
 for provider, phases in providers.items():
     directory = root / f"binding-ui-{provider}"
     for phase, words in phases.items():

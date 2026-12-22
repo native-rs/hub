@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn only_the_reviewed_first_party_records_can_enable_the_protocol() {
         let live: Vec<_> = APPROVED.iter().map(|p| (p.component.as_str(), p.version())).collect();
-        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25"), ("native.srez", "0.1.26")]);
+        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25"), ("native.srez", "0.1.26"), ("native.clip", "0.9.9")]);
         for (old, new) in [
             ("native-rs/clip", "native-other/clip"),
             ("1491166455", "1491166456"),
@@ -299,6 +299,7 @@ mod tests {
                 ("native.srez", "99.0.1", true),
                 ("native.srez", "99.0.2", false),
                 ("native.clip", "0.9.8", true),
+                ("native.clip", "0.9.9", true),
                 ("native.clip", "99.0.1", false),
                 ("native.shell", "99.0.1", false),
             ] {

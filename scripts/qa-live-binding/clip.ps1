@@ -179,6 +179,17 @@ try {
     [ClipConsentQa]::Begin()
     $hub=Open-InstalledHubLink $hubExe $out
     Start-Sleep -Milliseconds 4500
+    if($ReviewedTag -ceq 'v0.9.9'){
+        # A foreign publisher on this disposable fixture must never get a live ACK.
+        $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Clip.Preview_is1'
+        $pub=(Get-ItemProperty -LiteralPath $key).Publisher
+        try{
+            Set-ItemProperty -LiteralPath $key -Name Publisher -Value 'QA mismatch'
+            Invoke-HubLinkMenu $hub 'native.clip' $false '05-rejected-owner-mismatch'
+            if(Get-Process Buffer -ErrorAction SilentlyContinue){throw 'Mismatch unexpectedly started a provider'}
+        }finally{Set-ItemProperty -LiteralPath $key -Name Publisher -Value $pub}
+        Invoke-HubLinkMenu $hub 'native.clip' $true '06-restored-registration'
+    }
     $lock=[IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
     try{
       Invoke-HubLinkMenu $hub 'native.clip' $false '00-closed-owner-locked'
