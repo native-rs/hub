@@ -24,7 +24,7 @@ results = {}
 extra = {"stage-native": {**current, "05-rejected-owner-mismatch": ("состояние", "не подтверждено")},
          "stage-msi": old, "stage-exe": old}
 providers = extra if sys.argv[2:] == ["--staged"] else {
-    k: (old if k.endswith("-old") else current) for k in ("clip", "srez", "clip-old", "srez-old")}
+    k: (old if k.endswith(("-old", "-inno")) else current) for k in ("clip", "srez", "clip-old", "srez-old", "clip-inno")}
 for provider, phases in providers.items():
     directory = root / f"binding-ui-{provider}"
     for phase, words in phases.items():
@@ -42,7 +42,11 @@ for provider, phases in providers.items():
             text=True,
         )
         text = " ".join(raw.lower().replace("ё", "е").split())
-        results[f"{provider}/{phase}"] = {"visible": text, "checks": {word: word in text for word in words}}
+        checks = {word: word in text for word in words}
+        if phases is old:
+            # Even a contradictory second sentence must not imply a verified owner.
+            checks.update({f"not {word}": word not in text for word in ("отпущена", "активна")})
+        results[f"{provider}/{phase}"] = {"visible": text, "checks": checks}
 report = json.dumps(results, ensure_ascii=False, indent=2)
 (out / "results.json").write_text(report, encoding="utf-8")
 print(report)

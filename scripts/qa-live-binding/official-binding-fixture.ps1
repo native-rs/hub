@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('clip','srez','clip-old','srez-old')][string]$Provider,
+param([Parameter(Mandatory)][ValidateSet('clip','srez','clip-old','srez-old','clip-inno')][string]$Provider,
       [Parameter(Mandatory)][string]$HubSetup,
       [ValidatePattern('^v\d+\.\d+\.\d+$')][string]$ReviewedTag,
       [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$HubBinarySha)
@@ -10,6 +10,10 @@ $tool=$Provider.Split('-')[0]
 # Historical public versions stay fixed as real regressions, independent of row order.
 $baselineTag=if($tool -ceq 'clip'){'v0.9.8'}else{'v0.1.25'}
 if(!$ReviewedTag){ $ReviewedTag=$baselineTag }
+if($Provider -ceq 'clip-inno'){
+    & "$PSScriptRoot/public-clip-inno.ps1" -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha
+    return
+}
 if($Provider.EndsWith('-old') -and $ReviewedTag -cne $baselineTag){throw 'Historical fixture identity is fixed'}
 $binding=@($table.rows|Where-Object { $_.component -ceq "native.$tool" -and $_.tag -ceq $ReviewedTag })
 if($binding.Count -ne 1){throw 'Expected exactly one reviewed owner and version'}

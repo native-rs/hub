@@ -294,7 +294,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: [clip, srez, clip-old, srez-old]
+        provider: [clip, srez, clip-old, srez-old, clip-inno]
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
