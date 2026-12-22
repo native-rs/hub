@@ -6,7 +6,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SDK = "https://github.com/native-rs/sdk"
 BRIDGE = "https://github.com/native-rs/bridge"
-PINS = {"native-ui": (SDK, "35d1269cde04449a270a553423f726feb9d98ee6"), "native-contracts": (SDK, "20a032efec294e3efb025d9d46b6d5470c52b8b6"), "native-bridge": (BRIDGE, "9e259f8dda250699f5ff937f9549b802e9d83e2e")}
+PINS = {"native-ui": (SDK, "67d01a2783b73f288c7a04e0262c3ce936ded147"), "native-contracts": (SDK, "67d01a2783b73f288c7a04e0262c3ce936ded147"), "native-bridge": (BRIDGE, "80cc2c43728a94cc52830760ac437de21b75ff17")}
 
 def check(manifest, expected):
     data = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc", "--manifest-path", str(manifest)], cwd=ROOT))

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: e25b0f91c788467cc7b41a5fff3859d825188f51
+  NATIVE_SETUP_REV: 67d01a2783b73f288c7a04e0262c3ce936ded147
 jobs:
   desktop:
     outputs:
@@ -397,7 +397,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069, preview-0610, inno-0610, preview-0611, inno-0611, preview-0612, inno-0612, preview-0613, inno-0613]
+        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069, preview-0610, inno-0610, preview-0611, inno-0611, preview-0612, inno-0612, preview-0613, inno-0613, preview-0614, inno-0614]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -466,8 +466,18 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  public-cohort:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Fetch and verify every current offer through Hub, without a token
+        run: cargo test --locked verify_public_cohort_assets -- --ignored --nocapture
+
   preview:
-    needs: [desktop, upgrade, registered-removal, live-binding-text, batch-receipt-text, staged-srez-text]
+    needs: [desktop, upgrade, registered-removal, live-binding-text, batch-receipt-text, staged-srez-text, public-cohort]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

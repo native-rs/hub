@@ -684,6 +684,40 @@ mod tests {
         assert!(ready.dir.path().join(&offer.name).is_file());
     }
 
+    /// The actual Hub target selector, anonymous redirect + streamed digest for
+    /// every installable component; running it after publishing tests public bytes.
+    #[test]
+    #[ignore = "downloads the complete public Windows cohort without credentials"]
+    fn verify_public_cohort_assets() {
+        let c = Client::new();
+        let dir = tempfile::tempdir().unwrap();
+        let mut targets: Vec<_> = crate::packages::ids()
+            .into_iter()
+            .map(|id| {
+                let channel = Channel::for_fresh_install(&id);
+                (id, channel)
+            })
+            .collect();
+        targets.extend([Channel::Stable, Channel::Preview].map(|ch| ("native.hub".to_owned(), ch)));
+        let expected = targets.len();
+        let mut actual = 0;
+        for (id, channel) in targets {
+            let t = Target { id, channel, version: "0.0.0".into() };
+            let o = c.check(&t).unwrap_or_else(|e| panic!("{} feed: {e}", t.id))
+                .unwrap_or_else(|| panic!("{}: no public Windows installer", t.id));
+            assert!(o.fresh, "{} is not offered for a clean install", t.id);
+            let f = c.download(&o, dir.path(), &AtomicBool::new(false), |_| {})
+                .unwrap_or_else(|e| panic!("{} / {}: {e}", t.id, o.name));
+            assert_eq!(f.offer.asset, o.asset);
+            assert_eq!(std::fs::metadata(f.dir.path().join(&o.name)).unwrap().len(), o.size);
+            println!("{} {:?}: {} {} bytes sha256:{}", t.id, channel, o.name, o.size, o.sha256);
+            let current = Target { version: o.version.clone(), ..t };
+            assert!(c.check(&current).unwrap().is_none(), "{} offered its own version again", current.id);
+            actual += 1;
+        }
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn path_companions_keep_independent_versions_in_shared_releases() {
         let data = include_bytes!("testdata/path-releases.json").as_slice();

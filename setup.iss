@@ -1,7 +1,7 @@
 [Setup]
 AppId=native.Hub
 AppName=Hub
-AppVersion=0.6.14
+AppVersion=0.6.15
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Hub
 DefaultGroupName=native.
@@ -14,7 +14,7 @@ WizardStyle=modern
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Hub.exe
 OutputDir=dist
-OutputBaseFilename=Hub-Setup-0.6.14-x64
+OutputBaseFilename=Hub-Setup-0.6.15-x64
 Compression=lzma2
 ; A silent update must never terminate a different process to release a file.
 CloseApplications=no

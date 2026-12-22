@@ -118,8 +118,8 @@ impl Proof {
 fn parse(s: &str) -> Option<Vec<Proof>> {
     let v: Authorization = serde_json::from_str(s).ok()?;
     if v.schema != "native.binding-authorization.v1"
-        || v.bridge_rev != "9e259f8dda250699f5ff937f9549b802e9d83e2e"
-        || v.sdk_rev != "20a032efec294e3efb025d9d46b6d5470c52b8b6"
+        || v.bridge_rev != "80cc2c43728a94cc52830760ac437de21b75ff17"
+        || v.sdk_rev != "67d01a2783b73f288c7a04e0262c3ce936ded147"
         || v.rows.len() > 4
         || !v.rows.iter().all(Proof::valid)
         || v.rows.iter().enumerate().any(|(i, a)| {
