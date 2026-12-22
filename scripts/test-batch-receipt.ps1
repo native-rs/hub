@@ -1,4 +1,4 @@
-# Disposable Windows gate, exact Hub candidate and three public components.
+# Disposable Windows gate, exact Hub candidate, three public companions and the public Pack installer.
 param([Parameter(Mandatory)][string]$HubSetup, [Parameter(Mandatory)][string]$HubBinarySha,
       [Parameter(Mandatory)][string]$Tests, [Parameter(Mandatory)][string]$HubVersion)
 $ErrorActionPreference='Stop'
@@ -9,7 +9,7 @@ if(!$IsWindows -or !$env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne 'github-
 foreach($v in 'GH_TOKEN','GITHUB_TOKEN','NATIVE_GITHUB_TOKEN') {
     if([Environment]::GetEnvironmentVariable($v)){throw 'Must run without GitHub API credentials'}
 }
-foreach($n in 'Hub','Peek','Find','Disk','Path','Shell') {
+foreach($n in 'Hub','Peek','Find','Disk','Path','Shell','Pack') {
     if(Get-Process -Name $n -ErrorAction SilentlyContinue) {throw 'Expected empty hosted profile'}
 }
 $evidence=Join-Path $env:RUNNER_TEMP 'live-companion-hub-proof'
@@ -47,6 +47,20 @@ function Installed($title,[string]$ver,[string]$want) {
     $link=Join-Path $menu "$title Preview.lnk"
     if((New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -ine $exe){throw 'Broken shortcut'}
     return $dir
+}
+# Independently verify the installed Pack. An exited installer or a new ARP version alone is not a successful update.
+function Pack-State([string]$Version,[string]$ExpectedPayload) {
+    $app=Get-ItemProperty "$arpBase\native.Pack.Preview_is1"
+    $dir=[IO.Path]::GetFullPath((Join-Path $base 'Programs/native/Pack Preview'))
+    $exe=Join-Path $dir 'Pack.exe'
+    $registrations=@(Get-ChildItem $arpBase|Where-Object {$_.PSChildName -match '^native\.Pack([._]|$)' -or $_.GetValue('DisplayName') -match '^(native[. ]+)?Pack( Preview)?$'})
+    $marker=Join-Path $base 'native/components/native.pack.path'
+    if($app.DisplayVersion -cne $Version -or $app.InstallLocation.TrimEnd('\') -ine $dir -or $registrations.Count -ne 1 -or
+       (Sha $exe) -cne $ExpectedPayload -or [IO.File]::ReadAllText($marker).TrimEnd() -ine $exe){throw 'Wrong installed version / package / registration of Pack'}
+    $shell=New-Object -ComObject WScript.Shell
+    $links=@(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Filter '*Pack*.lnk' -Recurse -File | Where-Object {$shell.CreateShortcut($_.FullName).TargetPath -ieq $exe})
+    if($links.Count -ne 1 -or $links[0].FullName -ine (Join-Path $menu 'Pack Preview.lnk')){throw 'Expected one original Pack Start shortcut'}
+    return @{dir=$dir;exe=$exe;link=$links[0].FullName}
 }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
@@ -139,6 +153,11 @@ try {
         $note[$slug]=Join-Path $dir 'user-note.txt'
         [IO.File]::WriteAllText($note[$slug],'fixture data to retain')
     }
+    $oldPack='Pack-Preview-Setup-0.3.5-x64.exe'
+    Setup $oldPack '184ad5cb9bb752a135736653dab2b03c06908777b14e4a199fe79e7c27aa8268' "https://github.com/native-rs/pack/releases/download/v0.3.5/$oldPack"
+    $priorPack=Pack-State '0.3.5' '6f667684cf4f15f81e6006a60a84914ede0cbdee29c905266e0e578a668094c0'
+    $packNote=Join-Path $priorPack.dir 'user-note-to-preserve.txt'
+    [IO.File]::WriteAllText($packNote,'keep me during real Hub update')
     $null=New-Item -ItemType Directory -Force (Split-Path $prefs)
     [IO.File]::WriteAllText($prefs,'{"list":true,"alphabetical":false,"automatic":false,"tray":false,"theme":"light"}')
     $prevPrefs=Sha $prefs
@@ -166,16 +185,16 @@ try {
     if(!$batch.X){throw 'No actionable batch update offer on the installed public Hub'}
     Click $w $batch
     Start-Sleep -Milliseconds 600
-    $confirm=Find-Button $w $true 'live-confirm-three'
+    $confirm=Find-Button $w $true 'live-confirm-pack-and-companions'
     if(!$confirm.X){throw 'No confirmation action found after clicking the batch offer'}
     Click $w $confirm
     $until=[DateTime]::UtcNow.AddSeconds(145)
     do {
         Start-Sleep -Milliseconds 950
-        $versions=@(foreach($n in 'Peek','Find','Disk'){(Get-ItemProperty -LiteralPath (Join-Path $arpBase "native.$n.Preview_is1")).DisplayVersion})
-    } until(($versions -join ',') -ceq '0.1.2,0.1.2,0.1.2' -or [DateTime]::UtcNow -gt $until)
+        $versions=@(foreach($n in 'Peek','Find','Disk','Pack'){(Get-ItemProperty -LiteralPath (Join-Path $arpBase "native.$n.Preview_is1")).DisplayVersion})
+    } until(($versions -join ',') -ceq '0.1.2,0.1.2,0.1.2,0.3.6' -or [DateTime]::UtcNow -gt $until)
     $frame=Shot $w 'updated-in-place';$frame.Dispose()
-    if(($versions -join ',') -cne '0.1.2,0.1.2,0.1.2'){throw ('Hub did not apply all three remote installers; versions '+($versions -join ','))}
+    if(($versions -join ',') -cne '0.1.2,0.1.2,0.1.2,0.3.6'){throw ('Hub did not apply all four remote installers; versions '+($versions -join ','))}
     # Catch the visible completion message as the last installer exits; verify outside the app.
     for($i=0;$i -lt 24;$i++){
         $frame=Shot $w ("result-{0:D2}" -f $i);$frame.Dispose()
@@ -189,13 +208,16 @@ try {
         }
         $target.gates[$n]=[ordered]@{version='0.1.2';exact_payload=$spec[$slug][2];retained_user_file=$true}
     }
+    $afterPack=Pack-State '0.3.6' '761a442ad62ea392a29aa63434d1179c51b2492f2c3c283e3b949c688cc8c9d9'
+    if($afterPack.link -ine $priorPack.link -or $afterPack.exe -ine $priorPack.exe -or [IO.File]::ReadAllText($packNote) -cne 'keep me during real Hub update'){throw 'Pack was installed alongside the original or lost user files/shortcut'}
+    $target.gates.Pack=[ordered]@{from='0.3.5';version='0.3.6';installed_sha256=(Sha $afterPack.exe);retained_user_file=$true;original_shortcut=$true;one_registration=$true}
     if((Sha $hubExe) -cne $hubHash -or (Sha $prefs) -cne $prevPrefs) {throw 'Hub itself or its preferences changed'}
     Start-Sleep -Seconds 4
     Raise $w
     $keyboard.SendKeys('{F5}')
     Start-Sleep -Seconds 14
     $again=Find-Button $w $false 'live-recheck-no-batch'
-    if($again.X){throw 'The three repeat update offers should be gone'}
+    if($again.X){throw 'The four repeat update offers should be gone'}
     if(!(Test-Path -LiteralPath $flag -PathType Leaf) -or (Sha $flag) -cne $beforeFlag){throw 'Updating re-enabled the Peek integration'}
     # Launch by the installed shortcut with one regular file, still unlinked and without Path/Shell.
     $txt=Join-Path $env:RUNNER_TEMP 'native-standalone-peek.txt'
@@ -216,7 +238,7 @@ try {
     $target.gates.peek_enabled_path_provider=$true
     $target.gates.recheck_no_batch=$true
     $target.result='PASS'
-    Write-Host 'PASS actual public Hub: F5, updates, batch confirmation, three verified payloads installed in-place, recheck.'
+    Write-Host 'PASS actual public Hub: F5, updates, batch confirmation, four verified payloads installed in-place, recheck.'
 } catch {
     $target.error=$_.Exception.Message
     if($script:proc -and $script:proc.MainWindowHandle){
