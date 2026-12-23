@@ -75,6 +75,8 @@ public static class ClipConsentQa {
         double scale=GetDpiForWindow(hwnd)/96.0; if(scale==0) throw new Win32Exception();
         var pt=new Point{x=rect.r-(int)Math.Round(scale*xFromRight),y=(int)Math.Round(scale*y)};
         if(!ClientToScreen(hwnd,ref pt) || !SetCursorPos(pt.x,pt.y)) throw new Win32Exception();
+        // Match the shipped Clip fixture: let the pointer enter the client before pressing.
+        System.Threading.Thread.Sleep(120);
         Emit(new Input[]{new Input{kind=0,device=new Device{mouse=new Mouse{flags=2}}},new Input{kind=0,device=new Device{mouse=new Mouse{flags=4}}}});
     }
 }
@@ -156,6 +158,16 @@ function Close-Panel {
     if(Is-ClipForeground){[ClipConsentQa]::Chord(0x1B,@())}
     Await { !(Is-ClipForeground) } 'Escape did not close the panel'
 }
+function Save-ClipSettingsFrame([IntPtr]$Hwnd,[string]$Label) {
+    # This script runs only on a fresh isolated hosted Windows desktop.
+    $bounds=[Windows.Forms.Screen]::FromHandle($Hwnd).Bounds
+    $bmp=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+    $paint=[Drawing.Graphics]::FromImage($bmp)
+    try {
+        $paint.CopyFromScreen($bounds.Left,$bounds.Top,0,0,$bmp.Size)
+        $bmp.Save((Join-Path $out "$Label.png"),[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $paint.Dispose(); $bmp.Dispose() }
+}
 function Toggle-Setting([bool]$Enabled,[switch]$LegacyFormat,[switch]$AlreadyInSettings) {
     # These use the actual More menu, Preferences, and GPUI toggle switch at current DPI.
     $hwnd=[ClipConsentQa]::GetForegroundWindow()
@@ -167,6 +179,8 @@ function Toggle-Setting([bool]$Enabled,[switch]$LegacyFormat,[switch]$AlreadyInS
         [ClipConsentQa]::Chord(0x0D,@())
         Start-Sleep -Milliseconds 500
     }
+    Save-ClipSettingsFrame $hwnd "settings-before-$Enabled"
+    if ([ClipConsentQa]::GetForegroundWindow() -ne $hwnd) {throw 'Preferences changed foreground before clicking'}
     # Use the exact released first row, not the old position inside the new
     # section heading. Never write the consent marker to make this pass.
     switch -CaseSensitive ($ReviewedTag) {
@@ -177,7 +191,9 @@ function Toggle-Setting([bool]$Enabled,[switch]$LegacyFormat,[switch]$AlreadyInS
     if($LegacyFormat){
         Await { (Test-Path -LiteralPath $legacy -PathType Leaf) -eq (!$Enabled) } "Legacy Settings did not save off=$(!$Enabled)"
     }else{
-        Await { (Test-Path -LiteralPath $choice -PathType Container) -eq $Enabled } "Settings did not persist opt-in=$Enabled"
+        try {
+            Await { (Test-Path -LiteralPath $choice -PathType Container) -eq $Enabled } "Settings did not persist opt-in=$Enabled"
+        } catch { Save-ClipSettingsFrame $hwnd "settings-failed-$Enabled"; throw }
     }
 }
 
