@@ -139,21 +139,35 @@ try {
     $frame=Shot $w 'live-update-offer';$frame.Dispose()
     if(!$batch.X){throw 'No actionable batch update offer on the installed public Hub'}
     Click $w $batch
-    Start-Sleep -Milliseconds 600
-    $confirm=Find-Button $w $true 'live-confirm-pack-and-companions'
-    if(!$confirm.X){throw 'No confirmation action found after clicking the batch offer'}
-    Click $w $confirm
+    try{
+        Wait-ForHubUi { $script:confirm=Find-Button $w $true '';return $script:confirm.X -gt 0 } 'No confirmation action found after clicking the batch offer' 6000
+    } finally { $frame=Shot $w 'live-confirm-pack-and-companions';$frame.Dispose() }
+    Click $w $script:confirm
     $tracked=@('native.Peek.Preview_is1','native.Find.Preview_is1','native.Disk.Preview_is1','native.Pack.Preview_is1')
     $expected=@($latest,$latest,$latest,'0.3.6')
     if($IncludeFullPath){$tracked+='native.Path.Rebuilt.Preview_is1';$expected+='0.3.78'}
     $expectedVersions=$expected -join ','
-    $until=[DateTime]::UtcNow.AddSeconds(230)
-    do {
-        Start-Sleep -Milliseconds 950
+    # ARP may change before native-setup restores the original Start shortcut.
+    # Wait for the registrations and original shortcut files before the strict
+    # installed-state assertions. No second update is initiated here.
+    $links=@{}
+    foreach($n in 'Peek','Find','Disk'){
+        $slug=$n.ToLowerInvariant()
+        $links[(Join-Path $menu "$n Preview.lnk")]=Join-Path $base "Programs/native/apps/$slug/$slug.exe"
+    }
+    $links[$priorPack.link]=$priorPack.exe
+    if($IncludeFullPath){$links[$beforePath.shortcut]=$beforePath.exe}
+    Wait-ForHubUi {
         $versions=@(foreach($key in $tracked){(Get-ItemProperty -LiteralPath (Join-Path $arpBase $key)).DisplayVersion})
-    } until(($versions -join ',') -ceq $expectedVersions -or [DateTime]::UtcNow -gt $until)
+        if(($versions -join ',') -cne $expectedVersions){return $false}
+        foreach($link in $links.Keys){
+            if(!(Test-Path -LiteralPath $link -PathType Leaf)){return $false}
+            try{if($script:keyboard.CreateShortcut($link).TargetPath -ine [IO.Path]::GetFullPath($links[$link])){return $false}}
+            catch{return $false}
+        }
+        return $true
+    } 'Hub never restored the original shortcuts with all expected public installer versions' 230000
     $frame=Shot $w 'updated-in-place';$frame.Dispose()
-    if(($versions -join ',') -cne $expectedVersions){throw ('Hub did not apply the expected public installers; found: '+($versions -join ','))}
     # Catch the visible completion message as the last installer exits; verify outside the app.
     for($i=0;$i -lt 24;$i++){
         $frame=Shot $w ("result-{0:D2}" -f $i);$frame.Dispose()
@@ -194,8 +208,8 @@ try {
     $peekExe=(New-Object -ComObject WScript.Shell).CreateShortcut($peekLink).TargetPath
     Start-Process -FilePath $peekLink -ArgumentList ('"'+$txt+'"')
     $until=[DateTime]::UtcNow.AddSeconds(25)
-    do {Start-Sleep -Milliseconds 200;$peek=@(Get-Process Peek -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $peekExe -and $_.MainWindowHandle -and $_.Responding})} until($peek.Count -eq 1 -or [DateTime]::UtcNow -gt $until)
-    if($peek.Count -ne 1 -or !(Test-Path -LiteralPath $flag)){throw 'Disabled-link standalone Peek did not open'}
+    do {Start-Sleep -Milliseconds 200;$peek=@(Get-Process Peek -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $peekExe -and $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.Responding})} until($peek.Count -eq 1 -or [DateTime]::UtcNow -gt $until)
+    if($peek.Count -ne 1 -or $peek[0].MainWindowHandle -eq [IntPtr]::Zero -or !(Test-Path -LiteralPath $flag)){throw 'Disabled-link standalone Peek did not open'}
     # Close only this verified stand-alone PID before testing inter-app routes.
     [void]$peek[0].CloseMainWindow()
     if (!$peek[0].WaitForExit(6000)){throw 'Could not close the verified standalone Peek'}

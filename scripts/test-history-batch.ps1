@@ -22,14 +22,14 @@ $familyNative=$Family -ceq 'native'
 if((Test-Path $clipProfile) -or (Test-Path (Join-Path $base 'native')) -or (Get-Process Buffer,Flow,Hub,Shell -ErrorAction SilentlyContinue) -or $env:BUFFER_TEST_DIR){throw 'Require empty disposable application/profile state'}
 $specs=@{
  clip=@{
-  repo='native-rs/clip';old='0.9.8';new='0.9.9';exe='Buffer.exe';asset=if($familyNative){'Clip-Preview-Setup-0.9.8-x64.exe'}else{'Clip-Setup-0.9.8.exe'}
-  sha=if($familyNative){'278f65fef4d8cad35528f3f36bb880b2e1aa5dec1d237813582628ebaefef40a'}else{'78d8b1f68431a9184ff02235c4c9de33764d74cd6301634f577f5ef7fc23b810'}
+  repo='native-rs/clip';old='0.9.9';new='0.9.10';exe='Buffer.exe';asset=if($familyNative){'Clip-Preview-Setup-0.9.9-x64.exe'}else{'Clip-Setup-0.9.9.exe'}
+  sha=if($familyNative){'c20117c8e910a037913f87cccf65cae86dce2ebce2962dc21abb96fe7a1b2ce2'}else{'e647eeda0889e64f675ffea333acb5f3df40c8d17901d8b66e041e6233e90be4'}
   key=if($familyNative){'native.Clip.Preview_is1'}else{'Buffer.Clipboard_is1'}
   other=if($familyNative){'Buffer.Clipboard_is1'}else{'native.Clip.Preview_is1'}
   dir=if($familyNative){'Programs\native\Clip Preview'}else{'Programs\Buffer'}
-  newPE=if($familyNative){'873e8d74871952db3d52f636c56b4649895def316f7c8bc33114ecedd23e68cb'}else{'0c2ac9b266876366c3b7fbefe16102625ce4705a8486ad605ac3acfc92bb423a'}
-  size=if($familyNative){17687552}else{17758720};newSetup=if($familyNative){'c20117c8e910a037913f87cccf65cae86dce2ebce2962dc21abb96fe7a1b2ce2'}else{'e647eeda0889e64f675ffea333acb5f3df40c8d17901d8b66e041e6233e90be4'}
-  final=if($familyNative){'Clip-Preview-Setup-0.9.9-x64.exe'}else{'Clip-Setup-0.9.9.exe'}
+  newPE=if($familyNative){'e486cf604e7d2b8d2626fdce37a8046af0e43963aef399d8a086b09b5b4f3d8e'}else{'7ef0631f8e4232b47997cb3e78e9d38296b633455132a052cbc018bdc578a4a6'}
+  size=if($familyNative){17699328}else{17740800};newSetup=if($familyNative){'6b5907614214c48703419ef323d35b69eed9b9fa6f063e785ba6ab597524dd73'}else{'ee8d9ae18d7469bc00a0ff35aca93348a3bbcfc8e52dad7a8f0277a5cf08ffa9'}
+  final=if($familyNative){'Clip-Preview-Setup-0.9.10-x64.exe'}else{'Clip-Setup-0.9.10.exe'}
  }
  flow=@{
   repo='native-rs/flow';old='0.3.7';new='0.3.8';exe='Flow.exe';asset=if($familyNative){'Flow-Preview-Setup-0.3.7-x64.exe'}else{'Flow-Setup-0.3.7-x64.exe'}
@@ -62,9 +62,19 @@ function Old-Setup($s){
  Invoke-WebRequest "https://github.com/$($s.repo)/releases/download/v$($s.old)/$($s.asset)" -OutFile $file -TimeoutSec 90 -MaximumRetryCount 2
  if((Sha $file) -cne $s.sha){throw 'Public baseline package fingerprint mismatch'}
  # Check final source, normal release and package identity independently; Hub still obtains the update on its own.
- $release=Invoke-RestMethod "https://api.github.com/repos/$($s.repo)/releases/tags/v$($s.new)"
- $latestRelease=Invoke-RestMethod "https://api.github.com/repos/$($s.repo)/releases/latest"
- if($latestRelease.id -ne $release.id){throw 'Live stable target advanced; review exact cohort before instrumenting its install'}
+ # The official latest record already supplies the exact tag, release flags and
+ # asset digests. Checking the same release through two REST URLs doubles the
+ # anonymous runner quota without improving provenance.
+ $uri="https://api.github.com/repos/$($s.repo)/releases/latest"
+ $http=Invoke-WebRequest -Uri $uri -SkipHttpErrorCheck -TimeoutSec 35
+ if($http.StatusCode -ne 200){
+   $when='unknown'
+   $epoch=0L
+   if([long]::TryParse(([string](@($http.Headers['X-RateLimit-Reset'])[0])),[ref]$epoch) -and $epoch -gt 0){$when=[DateTimeOffset]::FromUnixTimeSeconds($epoch).UtcDateTime.ToString('u')}
+   throw "Official anonymous metadata returned HTTP $($http.StatusCode) for $($s.repo); API reset UTC: $when. No token, fallback or installation."
+ }
+ $release=$http.Content|ConvertFrom-Json
+ if($release.tag_name -cne "v$($s.new)" -or $release.id -le 0){throw 'Live stable target advanced; review exact cohort before instrumenting its install'}
  $asset=@($release.assets|Where-Object name -ceq $s.final)
  if($release.draft -or $release.prerelease -or $release.tag_name -cne "v$($s.new)" -or $asset.Count -ne 1 -or $asset[0].digest -cne "sha256:$($s.newSetup)" -or
     $asset[0].browser_download_url -cne "https://github.com/$($s.repo)/releases/download/v$($s.new)/$($s.final)"){throw 'Public final release/setup identity mismatch'}
@@ -132,10 +142,10 @@ function Check-WinV($p,[bool]$opens){
   Focus-HubLink $hub
  }
 }
-function Choose-Clip98($p){
+function Choose-Clip99($p){
  Alt-Clip $p
  $h=[NativeHubLinkQa]::GetForegroundWindow()
- function Point-98($right,$top){
+ function Point-99($right,$top){
    if([NativeHubLinkQa]::GetForegroundWindow() -ne $h -or [HistoryOwner]::Owner($h) -ne $p.Id){throw 'Refusing click outside the exact Clip panel'}
    $r=[NativeHubLinkQa+Rect]::new();$pt=[NativeHubLinkQa+Point]::new()
    if(![NativeHubLinkQa]::GetClientRect($h,[ref]$r) -or [NativeHubLinkQa]::GetDpiForWindow($h) -ne 96){throw 'Unexpected public baseline window DPI'}
@@ -143,8 +153,8 @@ function Choose-Clip98($p){
    if(![NativeHubLinkQa]::ClientToScreen($h,[ref]$pt) -or ![NativeHubLinkQa]::SetCursorPos($pt.X,$pt.Y)){throw 'Client point unavailable'}
    Start-Sleep -Milliseconds 140;[NativeHubLinkQa]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[NativeHubLinkQa]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
  }
- Point-98 62 22;Start-Sleep -Milliseconds 250;$script:keyboard.SendKeys('{END}{ENTER}');Start-Sleep -Milliseconds 500;Point-98 35 69
- Wait-ForHubUi {Test-Path -LiteralPath $consent -PathType Container} 'Actual Clip 0.9.8 settings did not grant the local choice'
+ Point-99 62 22;Start-Sleep -Milliseconds 250;$script:keyboard.SendKeys('{END}{ENTER}');Start-Sleep -Milliseconds 500;Point-99 36 93
+ Wait-ForHubUi {Test-Path -LiteralPath $consent -PathType Container} 'Actual Clip 0.9.9 settings did not grant the local choice'
  Hide-ClipIfVisible $p;Check-WinV $p $true
 }
 function Gen-Text($v){
@@ -209,7 +219,7 @@ try{
  Start-Sleep -Milliseconds 1050
  if((Test-Path $consent) -or (Test-Path $sysChoice)){throw 'Unexpected hotkey setting for a fresh fixture'}
  $priorConsent=$null
- if($familyNative){Choose-Clip98 $oldClip;$priorConsent=(Get-Item -LiteralPath $consent).CreationTimeUtc.Ticks}
+ if($familyNative){Choose-Clip99 $oldClip;$priorConsent=(Get-Item -LiteralPath $consent).CreationTimeUtc.Ticks}
  foreach($id in 'flow','clip'){Invoke-HubLinkMenu $hub "native.$id" $false "disable-$id"}
  $flags=@{};foreach($id in 'clip','flow'){$f=Get-Item (Join-Path $base "native/components/native.$id.off");$flags[$id]=@{sha=Sha $f.FullName;created=$f.CreationTimeUtc.Ticks}}
  Check-WinV $oldClip $false;Alt-Clip $oldClip;Hide-ClipIfVisible $oldClip
@@ -229,10 +239,21 @@ try{
    if($exit.ExitCode -or !$oldClip.WaitForExit(10000)){throw 'Cleanly closing old Clip for retry failed'}
    Batch 'explicit-retry' -ExistingOffer
  }
+ # Native setup can write the new ARP version before finishing its Start-menu
+ # registration. Wait for the *prior exact shortcuts* to be restored along with
+ # both versions; the strict State check below still rejects duplicates,
+ # incorrect destinations or any missing shortcut, and actual UI completion
+ # must be observed in the OCR gate.
  Wait-ForHubUi {
-   return (Get-ItemPropertyValue (Join-Path $arpBase $specs.flow.key) DisplayVersion -ErrorAction SilentlyContinue) -ceq $specs.flow.new -and
-          (Get-ItemPropertyValue (Join-Path $arpBase $specs.clip.key) DisplayVersion -ErrorAction SilentlyContinue) -ceq $specs.clip.new
- } 'Hub did not apply exact public updates in place' 230000
+   foreach($id in 'flow','clip'){
+     $version=Get-ItemPropertyValue (Join-Path $arpBase $specs[$id].key) DisplayVersion -ErrorAction SilentlyContinue
+     if($version -cne $specs[$id].new -or !(Test-Path -LiteralPath $before[$id].link -PathType Leaf)){return $false}
+     try{
+       if($script:keyboard.CreateShortcut($before[$id].link).TargetPath -ine $before[$id].exe){return $false}
+     } catch {return $false}
+   }
+   return $true
+ } 'Hub never restored the original Start shortcuts and exact public versions in place' 230000
  $after=@{flow=State 'flow' $true;clip=State 'clip' $true}
  foreach($id in 'clip','flow'){
    foreach($p in 'arp','exe','link','uninstall'){if($before[$id][$p] -ine $after[$id][$p]){throw "$id changed its prior $p"}}
@@ -282,13 +303,21 @@ try{
    $null=Get-HubOrigin $hub
    $allPrograms=[LiveHubInput+Point]::new();$allPrograms.X=90;$allPrograms.Y=147
    Click $w $allPrograms;Start-Sleep -Milliseconds 350
-   Invoke-HubLinkMenu $hub 'native.clip' $true 'after-upgrade-native-clip-on';Check-WinV $newClip $true
-   Invoke-HubLinkMenu $hub 'native.clip' $false 'after-upgrade-native-clip-off';Check-WinV $newClip $false
+   # Without an approved exact runtime proof for .10, this Hub menu is
+   # link-only. The installed app independently reconciles on an explicit
+   # alternate shortcut. Do not equate the marker write to a live ACK.
+   Invoke-HubLinkMenu $hub 'native.clip' $true 'after-upgrade-native-clip-on'
+   Check-WinV $newClip $false
+   Alt-Clip $newClip;Hide-ClipIfVisible $newClip
+   Check-WinV $newClip $true
+   Invoke-HubLinkMenu $hub 'native.clip' $false 'after-upgrade-native-clip-off'
+   Alt-Clip $newClip;Hide-ClipIfVisible $newClip
+   Check-WinV $newClip $false
    if((Get-Item $consent).CreationTimeUtc.Ticks -ne $priorConsent){throw 'Hub cycled the saved choice rather than using prior user consent'}
  }
  $report.result='PASS';$report.exact_pes=@{clip=$after.clip.sha;flow=$after.flow.sha};$report.release_versions=@{clip=$after.clip.version;flow=$after.flow.version}
  $report.native_clip_resident_restored_without_launch=$familyNative;$report.inno_explicit_refusal_and_retry=!$familyNative
- $report.earlier_history_retrieved=$true;$report.draft_retained_before_consent=$true;$report.preserved_off=$true;$report.no_new_consent=$true;$report.prior_positive_consent_unchanged=$familyNative;$report.second_check_clean=$true
+ $report.earlier_history_retrieved=$true;$report.draft_retained_before_consent=$true;$report.preserved_off=$true;$report.no_new_consent=$true;$report.prior_positive_consent_unchanged=$familyNative;$report.clip_live_ack_expected=$false;$report.explicit_alternate_shortcut_reconciles=$familyNative;$report.second_check_clean=$true
 } catch {
  $report.error=$_.Exception.Message
  $report.failed_at=$_.ScriptStackTrace

@@ -246,7 +246,7 @@ jobs:
           $setup=@(Get-ChildItem candidate/Hub-Setup-*-x64.exe)
           if ($setup.Count -ne 1 -or $setup[0].Name -notmatch '^Hub-Setup-([0-9]+\.[0-9]+\.[0-9]+)-x64\.exe$') { throw 'Expected exact single standard candidate' }
           $version=$Matches[1]
-          & ./scripts/test-batch-receipt.ps1 -HubSetup $setup[0].FullName -HubBinarySha $env:HUB_BINARY -Tests (Get-Item verified-tests/hub-removal-tests.exe).FullName -HubVersion $version -Baseline $env:BASELINE
+          & ./scripts/test-batch-receipt.ps1 -HubSetup $setup[0].FullName -HubBinarySha $env:HUB_BINARY -Tests (Get-Item verified-tests/hub-removal-tests.exe).FullName -HubVersion $version -Baseline $env:BASELINE -IncludeFullPath:($env:BASELINE -eq '0.1.2')
       - uses: actions/upload-artifact@v5
         if: always()
         with:
