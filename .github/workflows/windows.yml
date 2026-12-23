@@ -254,6 +254,56 @@ jobs:
           path: ${{ runner.temp }}/live-companion-hub-proof
           retention-days: 7
 
+  history-batch:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [native, inno]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: native-hub-setup, path: candidate }
+      - name: Updated in place by visible Hub; original draft, history and .off survive
+        shell: pwsh
+        env:
+          FAMILY: ${{ matrix.family }}
+          HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: |
+          $p=@(Get-ChildItem candidate/Hub-Setup-*-x64.exe)
+          if ($p.Count -ne 1) {throw 'Expected one Hub candidate'}
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/test-history-batch.ps1 -Family $env:FAMILY -HubSetup $p[0].FullName -HubBinarySha $env:HUB_BINARY
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: flow-clip-f5-${{ matrix.family }}
+          path: ${{ runner.temp }}/history-F5-${{ matrix.family }}
+          retention-days: 7
+
+  history-batch-text:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: history-batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [native, inno]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: 'flow-clip-f5-${{ matrix.family }}', path: proof }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/check-history-batch.py proof
+
   batch-receipt-text:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     needs: batch-receipt
@@ -504,7 +554,7 @@ jobs:
         run: cargo test --locked verify_public_cohort_assets -- --ignored --nocapture
 
   preview:
-    needs: [desktop, upgrade, registered-removal, live-binding-text, batch-receipt-text, staged-srez-text, public-cohort]
+    needs: [desktop, upgrade, registered-removal, live-binding-text, batch-receipt-text, history-batch-text, staged-srez-text, public-cohort]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
