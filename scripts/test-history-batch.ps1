@@ -154,13 +154,19 @@ function Data-Hash{
  if(Test-Path -LiteralPath $history){try{return Sha $history}catch{return ''}}
  return ''
 }
-function Batch([string]$phase){
- Focus-HubLink $hub;$script:keyboard.SendKeys('{ESC}');$script:keyboard.SendKeys('^4');Start-Sleep -Milliseconds 400;$script:keyboard.SendKeys('{F5}')
+function Batch([string]$phase,[switch]$ExistingOffer){
+ Focus-HubLink $hub
+ if(!$ExistingOffer){
+   $script:keyboard.SendKeys('{ESC}');$script:keyboard.SendKeys('^4');Start-Sleep -Milliseconds 400;$script:keyboard.SendKeys('{F5}')
+ }
+ # Following a partial batch, use the retry already shown by the Updates page.
+ # A redundant F5 greys out that same visible button until the scan completes.
  Wait-ForHubUi { $script:button=Find-Button $w $false '';return $script:button.X -gt 0 } "${phase}: no actionable real Hub batch" 80000
  $frame=Shot $w "$phase-offer";$frame.Dispose();Click $w $script:button
- Start-Sleep -Milliseconds 600
- $confirm=Find-Button $w $true "$phase-confirm"
- if(!$confirm.X){throw 'No visible batch confirmation'};Click $w $confirm
+ try{
+    Wait-ForHubUi { $script:confirm=Find-Button $w $true '';return $script:confirm.X -gt 0 } "${phase}: no visible batch confirmation after the single click" 6000
+ } finally { $frame=Shot $w "$phase-confirm";$frame.Dispose() }
+ Click $w $script:confirm
 }
 function Samples([string]$phase,[int]$count=12){
  Focus-HubLink $hub
@@ -221,7 +227,7 @@ try{
    if($oldClip.HasExited -or (State 'clip' $false).sha -cne $before.clip.sha){throw 'Busy Inno should leave running prior Clip intact'}
    $exit=Start-Process $before.clip.exe -ArgumentList '--exit' -PassThru -Wait
    if($exit.ExitCode -or !$oldClip.WaitForExit(10000)){throw 'Cleanly closing old Clip for retry failed'}
-   Batch 'explicit-retry'
+   Batch 'explicit-retry' -ExistingOffer
  }
  Wait-ForHubUi {
    return (Get-ItemPropertyValue (Join-Path $arpBase $specs.flow.key) DisplayVersion -ErrorAction SilentlyContinue) -ceq $specs.flow.new -and
