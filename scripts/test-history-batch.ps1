@@ -86,8 +86,11 @@ function State([string]$id,[bool]$after){
 }
 function Copy-Control($p){
  try{
-   $p.Refresh();if(!$p.MainWindowHandle){return}
-   $el=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+   $p.Refresh()
+   if($p.HasExited){return}
+   $handle=$p.MainWindowHandle
+   if($handle -eq [IntPtr]::Zero){return}
+   $el=[Windows.Automation.AutomationElement]::FromHandle($handle)
    $cond=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'copy')
    return $el.FindFirst([Windows.Automation.TreeScope]::Descendants,$cond)
  }catch [Windows.Automation.ElementNotAvailableException]{return}
@@ -266,6 +269,13 @@ try{
  if((Test-Path (Join-Path $dest (Split-Path -Leaf $src))) -or @(Get-ChildItem (Join-Path $base 'native\Flow\jobs') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count){throw 'Transfer began without consent'}
  Idle-Flow $script:df
  if($familyNative){
+   # F5 left the Updates filter open. Return through the real All programs
+   # sidebar on the guarded 1024x720, 96-DPI desktop before looking up Clip.
+   # The final .off / .on assertion below independently proves the right row.
+   Focus-HubLink $hub
+   $null=Get-HubOrigin $hub
+   $allPrograms=[LiveHubInput+Point]::new();$allPrograms.X=90;$allPrograms.Y=147
+   Click $w $allPrograms;Start-Sleep -Milliseconds 350
    Invoke-HubLinkMenu $hub 'native.clip' $true 'after-upgrade-native-clip-on';Check-WinV $newClip $true
    Invoke-HubLinkMenu $hub 'native.clip' $false 'after-upgrade-native-clip-off';Check-WinV $newClip $false
    if((Get-Item $consent).CreationTimeUtc.Ticks -ne $priorConsent){throw 'Hub cycled the saved choice rather than using prior user consent'}
