@@ -50,14 +50,10 @@ using System;
 using System.Runtime.InteropServices;
 public class HistoryOwner {
  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
- [DllImport("user32.dll")] private static extern bool EnumWindows(Enumerator visit,IntPtr data);
- [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
  [DllImport("user32.dll")] private static extern void keybd_event(byte key,byte scan,uint flag,UIntPtr tag);
  public static void WinV(){keybd_event(0x5B,0,0,UIntPtr.Zero);keybd_event(0x56,0,0,UIntPtr.Zero);keybd_event(0x56,0,2,UIntPtr.Zero);keybd_event(0x5B,0,2,UIntPtr.Zero);}
- private delegate bool Enumerator(IntPtr h,IntPtr data);
  public static uint Owner(IntPtr h){uint pid;GetWindowThreadProcessId(h,out pid);return pid;}
- public static IntPtr Visible(uint pid) {IntPtr found=IntPtr.Zero;EnumWindows((h,d)=>{if(Owner(h)==pid&&IsWindowVisible(h)){found=h;return false;}return true;},IntPtr.Zero);return found;}
 }
 '@
 function Sha($Path){(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()}
@@ -100,13 +96,15 @@ function Idle-Flow($p){
  if(!$p.CloseMainWindow() -or !$p.WaitForExit(10000)){throw 'Idle Flow did not close; do not kill to disguise an update failure'}
 }
 function Hide-ClipIfVisible($p){
- $h=[HistoryOwner]::Visible([uint32]$p.Id)
- if($h -ne [IntPtr]::Zero){
-  [void]$script:keyboard.AppActivate($p.Id);[void][NativeHubLinkQa]::SetForegroundWindow($h)
-  Wait-ForHubUi { [HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -eq $p.Id } 'Cannot focus existing Clip panel'
-  $script:keyboard.SendKeys('{ESC}')
-  Wait-ForHubUi { [HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -ne $p.Id } 'Escape did not hide existing Clip'
+ # Settings/Search consumes the first Esc and returns to history. Only dismiss
+ # the actual foreground Clip panel; never activate an unrelated helper HWND
+ # returned by EnumWindows, and never send a second Esc to the restored app.
+ if([HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -ne $p.Id){return}
+ $script:keyboard.SendKeys('{ESC}');Start-Sleep -Milliseconds 180
+ if([HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -eq $p.Id){
+   $script:keyboard.SendKeys('{ESC}')
  }
+ Wait-ForHubUi { [HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -ne $p.Id } 'Escape did not leave actual Clip panel'
 }
 function Alt-Clip($p){
  Hide-ClipIfVisible $p
@@ -115,7 +113,15 @@ function Alt-Clip($p){
  Wait-ForHubUi { [HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -eq $p.Id } 'Ctrl+Alt+V did not foreground installed resident'
 }
 function Check-WinV($p,[bool]$opens){
- Hide-ClipIfVisible $p;Focus-HubLink $hub;[HistoryOwner]::WinV()
+ Hide-ClipIfVisible $p;Focus-HubLink $hub
+ # Distinguish an independently opening panel from an effect of Win+V. A
+ # failed baseline is a failed test, not permission to assume the chord worked.
+ $stableUntil=[DateTime]::UtcNow.AddMilliseconds(500)
+ do{
+   if([NativeHubLinkQa]::GetForegroundWindow() -ne $hub.Hwnd){throw 'Foreground changed before sending Win+V'}
+   Start-Sleep -Milliseconds 35
+ }while([DateTime]::UtcNow -lt $stableUntil)
+ [HistoryOwner]::WinV()
  if($opens){Wait-ForHubUi { [HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -eq $p.Id } 'Win+V failed with actual prior consent';Hide-ClipIfVisible $p}
  else{
   $until=[DateTime]::UtcNow.AddMilliseconds(1350)
@@ -239,6 +245,13 @@ try{
  if(!$familyNative){Start-Process $after.clip.link}
  Wait-ForHubUi { @(Get-Process Buffer -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $after.clip.exe}).Count -eq 1 } 'Expected new Clip resident'
  $newClip=Get-Process Buffer|Where-Object Path -ieq $after.clip.exe
+ if(!$familyNative){
+   # A normal shortcut launches with no --background; startup posts OPEN
+   # asynchronously. Wait for that real OPEN and dismiss it before probing
+   # Win+V, rather than misattributing the first-frame focus to a shortcut.
+   Wait-ForHubUi { [HistoryOwner]::Owner([NativeHubLinkQa]::GetForegroundWindow()) -eq $newClip.Id } 'The new ordinary Clip shortcut did not show its panel' 20000
+   Hide-ClipIfVisible $newClip
+ }
  if($familyNative -and $newClip.Id -eq $oldClip.Id){throw 'Old resident still serving after update'}
  Check-WinV $newClip $false;Alt-Clip $newClip
  if([Windows.Forms.Clipboard]::GetText() -cne $b){throw 'Cannot prove retrieval of older item from history: clipboard no longer has B'}
@@ -260,7 +273,14 @@ try{
  $report.result='PASS';$report.exact_pes=@{clip=$after.clip.sha;flow=$after.flow.sha};$report.release_versions=@{clip=$after.clip.version;flow=$after.flow.version}
  $report.native_clip_resident_restored_without_launch=$familyNative;$report.inno_explicit_refusal_and_retry=!$familyNative
  $report.earlier_history_retrieved=$true;$report.draft_retained_before_consent=$true;$report.preserved_off=$true;$report.no_new_consent=$true;$report.prior_positive_consent_unchanged=$familyNative;$report.second_check_clean=$true
-} catch {$report.error=$_.Exception.Message;throw} finally {
+} catch {
+ $report.error=$_.Exception.Message
+ $report.failed_at=$_.ScriptStackTrace
+ # The runner is disposable, and all fixture payloads are synthetic. Record
+ # the visible failure before taking focus or trying further input.
+ try{if($w -and $hub -and !$hub.Proc.HasExited){$image=Shot $w 'failure-before-focus';$image.Dispose()}}catch{}
+ throw
+} finally {
  $report|ConvertTo-Json -Depth 6|Set-Content (Join-Path $evidence 'evidence.json') -Encoding utf8NoBOM
  if($hub -and !$hub.Proc.HasExited){[void]$hub.Proc.CloseMainWindow()}
 }
