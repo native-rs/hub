@@ -165,9 +165,15 @@ function Toggle-Setting([bool]$Enabled,[switch]$LegacyFormat,[switch]$AlreadyInS
         Start-Sleep -Milliseconds 250
         [ClipConsentQa]::Chord(0x23,@()) # End selects Preferences in the actual menu
         [ClipConsentQa]::Chord(0x0D,@())
-        Start-Sleep -Milliseconds 250
+        Start-Sleep -Milliseconds 500
     }
-    [ClipConsentQa]::Click($hwnd,35,69)
+    # Use the exact released first row, not the old position inside the new
+    # section heading. Never write the consent marker to make this pass.
+    switch -CaseSensitive ($ReviewedTag) {
+        'v0.9.8' { [ClipConsentQa]::Click($hwnd,35,69) }
+        'v0.9.9' { [ClipConsentQa]::Click($hwnd,36,93) }
+        default { throw "No reviewed preferences layout for $ReviewedTag" }
+    }
     if($LegacyFormat){
         Await { (Test-Path -LiteralPath $legacy -PathType Leaf) -eq (!$Enabled) } "Legacy Settings did not save off=$(!$Enabled)"
     }else{
