@@ -84,36 +84,55 @@ def write_input(name, size, digest, data, meta):
     (output / "proof.json").write_text(json.dumps(meta), encoding="utf-8")
 
 
-def use_public_if_promoted(key, name, aid, size, digest):
-    # No user/CI credential is sent on the public path. A mismatched public tag must fail,
-    # never fall back to a passing held candidate when the public release is wrong.
+# Exact public release 0.1.27. For every family, asset and sidecar IDs are immutable.
+# Non-native receipts are used only to prove that the installed app remains link-only.
+PUBLIC_027 = {
+    "native": ("Srez-Preview-Setup-0.1.27-x64.exe", 928342170, 16869689,
+               "23ea6a6d43a7af2a128aecda111149f4c2a29278e81ed5ce48638156e1e60abe", 928342230),
+    "msi": ("Srez-0.1.27-x64.msi", 928342171, 16939008,
+            "443b083ca4b6b3ce78c9612c4a86014c0de3aaa2539a3aaf9d034e4750a50745", 928342172),
+    "exe": ("SrezSetup-0.1.27-x64.exe", 928342165, 18408960,
+            "0d667cf5de80ab820f81f3c839abbbddca3bdf38c5c425ee61ec2cdc9c7a98b7", 928342168),
+}
+PUBLIC_027_RECEIPTS = {
+    "native": ("native.Srez.Preview_is1", 2585088, "b71e979ae0bade2209e001441c93e8f2af6f1ccc78e5c40d52bbab670424c0c0"),
+    "ordinary": ("{47EDAE83-21D7-56A9-A9E0-D3BA4173B5F7}", 2614784,
+                 "efdc6b49acef96f939abb891ab9256637547014de91043f3da31585273596b5a"),
+}
+
+
+def use_public(name, aid, size, digest, *, tag, release_id, commit, receipt, sidecar=None, allow_missing=False):
+    # Credentials are never sent on this path. A mismatched public tag cannot fall back.
     canonical = "https://api.github.com/repos/" + REPO
-    raw = public_bytes(canonical + "/releases/tags/" + TAG, 1024**2, missing_ok=True)
+    raw = public_bytes(canonical + "/releases/tags/" + tag, 1024**2, missing_ok=allow_missing)
     if raw is None:
         return False
     r = json.loads(raw)
-    need(r["id"] == HELD and r["tag_name"] == TAG and not r["draft"] and not r["prerelease"])
+    need(r["id"] == release_id and r["tag_name"] == tag and not r["draft"] and not r["prerelease"])
     info = json.loads(public_bytes(canonical, 1024**2))
-    git = json.loads(public_bytes(canonical + "/git/ref/tags/" + TAG, 1024**2))
+    git = json.loads(public_bytes(canonical + "/git/ref/tags/" + tag, 1024**2))
     target = git["object"]
     if target["type"] == "tag":
         target = json.loads(public_bytes(canonical + "/git/tags/" + target["sha"], 1024**2))["object"]
-    need(info["id"] == RID and info["full_name"] == REPO and target["type"] == "commit" and target["sha"] == COMMIT)
+    need(info["id"] == RID and info["full_name"] == REPO and target["type"] == "commit" and target["sha"] == commit)
     rows = [a for a in r["assets"] if a["name"] == name]
     need(len(rows) == 1 and rows[0]["state"] == "uploaded" and rows[0]["id"] == aid
          and rows[0]["size"] == size and rows[0]["digest"] == "sha256:" + digest)
-    url = "https://github.com/" + REPO + "/releases/download/" + TAG + "/" + name
+    url = "https://github.com/" + REPO + "/releases/download/" + tag + "/" + name
     need(rows[0]["browser_download_url"] == url)
-    arp, length, sha = (("native.Srez.Preview_is1", 2399232, "e3e8e86f8ab92d2bc912bab9380921328b148d1ed3c2e0c5f23ab1f356fc2494")
-                        if key == "native" else
-                        ("{B0A48C05-DBD3-5950-9E6A-580EF44934A3}", 2428928,
-                         "831742ecccc15c9a8a21929efe5e5b509eea7d0c1150d8571e5a05e8443e973a"))
+    if sidecar is not None:
+        sides = [a for a in r["assets"] if a["name"] == name + ".sha256"]
+        need(len(sides) == 1 and sides[0]["state"] == "uploaded" and sides[0]["id"] == sidecar
+             and sides[0]["browser_download_url"] == url + ".sha256" and 0 < sides[0]["size"] <= 256)
+        side = public_bytes(url + ".sha256", 256)
+        need(len(side) == sides[0]["size"] and sides[0]["digest"] == "sha256:" + DIGEST(side)
+             and side.decode("utf-8-sig").split() == [digest, name])
+    arp, length, sha = receipt
     metadata = dict(asset_name=name, asset_bytes=size, asset_sha256=digest, arp_identity=arp,
                     installed_exe_sha256=sha, installed_exe_bytes=length)
     write_input(name, size, digest, public_bytes(url, size), metadata)
-    print(f"Verified already published exact release {HELD}, {key} asset {aid}, original source {COMMIT}")
+    print(f"Verified published {tag} (release {release_id}, asset {aid}, commit {commit}); {name}")
     return True
-
 
 def main():
     key = sys.argv[1]
@@ -121,8 +140,20 @@ def main():
          and (os.environ.get("GITHUB_EVENT_NAME") == "pull_request" or
               (os.environ.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and os.environ.get("GITHUB_REF") == "refs/heads/main"))
          and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")
+    tag = sys.argv[2] if len(sys.argv) == 3 else TAG
+    need(tag in (TAG, "v0.1.27"))
+    if tag == "v0.1.27":
+        need(not any(os.environ.get(k) for k in ("GITHUB_TOKEN", "GH_TOKEN", "NATIVE_GITHUB_TOKEN")))
+        name, aid, size, digest, sidecar = PUBLIC_027[key]
+        receipt = PUBLIC_027_RECEIPTS["native" if key == "native" else "ordinary"]
+        need(use_public(name, aid, size, digest, tag=tag, release_id=494670903,
+                        commit="50abdd398f0761d18a96ef3b45cf6e9aeb74ff73", sidecar=sidecar, receipt=receipt))
+        return
     name, aid, size, digest, zid, zh, zn, eid, eh, en = SPEC[key]
-    if use_public_if_promoted(key, name, aid, size, digest):
+    receipt = (("native.Srez.Preview_is1", 2399232, "e3e8e86f8ab92d2bc912bab9380921328b148d1ed3c2e0c5f23ab1f356fc2494")
+               if key == "native" else ("{B0A48C05-DBD3-5950-9E6A-580EF44934A3}", 2428928,
+                                         "831742ecccc15c9a8a21929efe5e5b509eea7d0c1150d8571e5a05e8443e973a"))
+    if use_public(name, aid, size, digest, tag=TAG, release_id=HELD, commit=COMMIT, receipt=receipt, allow_missing=True):
         return
     run = json.loads(api(f"/actions/runs/{RUN}"))
     need(run["repository"]["id"] == RID and run["head_repository"]["full_name"] == REPO

@@ -117,14 +117,19 @@ impl Proof {
 
 fn parse(s: &str) -> Option<Vec<Proof>> {
     let v: Authorization = serde_json::from_str(s).ok()?;
+    // A third owner proof is allowed only for this reviewed Srez transition.
+    // Unknown/future tags and every other owner keep the normal two-proof limit.
+    let srez_trio = v.rows.iter().filter(|p| p.component == "native.srez").all(|p|
+        matches!(p.tag.as_str(), "v0.1.25" | "v0.1.26" | "v0.1.27"));
     if v.schema != "native.binding-authorization.v1"
         || v.bridge_rev != "80cc2c43728a94cc52830760ac437de21b75ff17"
         || v.sdk_rev != "67d01a2783b73f288c7a04e0262c3ce936ded147"
-        || v.rows.len() > 4
+        || v.rows.len() > 5
         || !v.rows.iter().all(Proof::valid)
         || v.rows.iter().enumerate().any(|(i, a)| {
             let previous = &v.rows[..i];
-            previous.iter().filter(|b| b.component == a.component).count() >= 2
+            let limit = if a.component == "native.srez" && srez_trio { 3 } else { 2 };
+            previous.iter().filter(|b| b.component == a.component).count() >= limit
                 || previous.iter().any(|b| {
                     b.asset_id == a.asset_id
                         || b.release_id == a.release_id
@@ -256,7 +261,7 @@ mod tests {
     #[test]
     fn only_the_reviewed_first_party_records_can_enable_the_protocol() {
         let live: Vec<_> = APPROVED.iter().map(|p| (p.component.as_str(), p.version())).collect();
-        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25"), ("native.srez", "0.1.26"), ("native.clip", "0.9.9")]);
+        assert_eq!(live, [("native.clip", "0.9.8"), ("native.srez", "0.1.25"), ("native.srez", "0.1.26"), ("native.clip", "0.9.9"), ("native.srez", "0.1.27")]);
         for (old, new) in [
             ("native-rs/clip", "native-other/clip"),
             ("1491166455", "1491166456"),
@@ -311,6 +316,31 @@ mod tests {
             }
             rows.reverse();
         }
+    }
+
+    #[test]
+    fn only_the_exact_srez_trio_can_coexist_in_any_order() {
+        let v: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+        let proofs = v["rows"].as_array().unwrap();
+        let row = |tag: &str| proofs.iter().find(|p| p["tag"] == tag).unwrap().clone();
+        assert!(with([row("v0.1.26"), row("v0.1.27")]).is_some());
+        assert!(with([row("v0.1.27"), row("v0.1.26")]).is_some());
+        assert!(with([row("v0.1.26"), synthetic(1)]).is_none());
+        assert!(with([synthetic(1), row("v0.1.27")]).is_none());
+
+        // With only two Srez rows, a third Clip row is still disallowed.
+        let mut table = v.clone();
+        let rows = table["rows"].as_array_mut().unwrap();
+        rows.retain(|p| p["tag"] != "v0.1.27");
+        let mut third_clip = row("v0.9.9");
+        third_clip["tag"] = "v99.1.0".into();
+        third_clip["asset"] = "Clip-Preview-Setup-99.1.0-x64.exe".into();
+        third_clip["release_id"] = 333.into();
+        third_clip["asset_id"] = 444.into();
+        third_clip["asset_sha256"] = format!("{:064x}", 555).into();
+        third_clip["exe_sha256"] = format!("{:064x}", 666).into();
+        rows.push(third_clip);
+        assert!(parse(&table.to_string()).is_none());
     }
 
     #[test]

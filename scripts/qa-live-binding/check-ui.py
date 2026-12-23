@@ -21,8 +21,9 @@ old = {
     "02-older-routing-on": ("включена", "управляется в приложении"),
 }
 results = {}
-extra = {"stage-native": {**current, "05-rejected-owner-mismatch": ("состояние", "не подтверждено")},
-         "stage-msi": old, "stage-exe": old}
+mismatch = {**current, "05-rejected-owner-mismatch": ("состояние", "не подтверждено")}
+extra = {f"stage-{tag}-{family}": mismatch if family == "native" else old
+         for tag in ("v0.1.26", "v0.1.27") for family in ("native", "msi", "exe")}
 providers = extra if sys.argv[2:] == ["--staged"] else {
     k: (old if k.endswith(("-old", "-inno")) else current) for k in ("clip", "srez", "clip-old", "srez-old", "clip-inno")}
 if not sys.argv[2:]:

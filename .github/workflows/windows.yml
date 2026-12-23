@@ -420,30 +420,39 @@ jobs:
       fail-fast: false
       matrix:
         family: [native, msi, exe]
+        tag: [v0.1.26, v0.1.27]
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v6
         with: { name: native-hub-setup, path: candidate }
-      - name: Fetch exact held-release inputs and independent installed receipt
+      - name: Verify the original 0.1.26 inputs (public or exact previously held asset)
+        if: matrix.tag == 'v0.1.26'
         env:
           GH_TOKEN: ${{ github.token }}
           FAMILY: ${{ matrix.family }}
         run: python scripts/qa-live-binding/fetch-staged-srez.py $env:FAMILY
+      - name: Fetch only the exact public 0.1.27 installer and its checksum, anonymously
+        if: matrix.tag == 'v0.1.27'
+        env:
+          FAMILY: ${{ matrix.family }}
+          REVIEWED_TAG: ${{ matrix.tag }}
+        run: python scripts/qa-live-binding/fetch-staged-srez.py $env:FAMILY $env:REVIEWED_TAG
       - name: Use real installed Hub, same Srez native process, or unsupported-family link only
         shell: pwsh
         env:
           FAMILY: ${{ matrix.family }}
+          REVIEWED_TAG: ${{ matrix.tag }}
           HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           $setup=(Get-Item -LiteralPath "candidate/Hub-Setup-$v-x64.exe").FullName
-          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/check-staged-srez.ps1 -Family $env:FAMILY -HubSetupFile $setup -ExpectedHubInner $env:HUB_BINARY
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/check-staged-srez.ps1 -Family $env:FAMILY -ReviewedTag $env:REVIEWED_TAG -HubSetupFile $setup -ExpectedHubInner $env:HUB_BINARY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: binding-ui-stage-${{ matrix.family }}
+          name: binding-ui-stage-${{ matrix.tag }}-${{ matrix.family }}
           path: candidate-hub-*-evidence/*.png
           retention-days: 7
           if-no-files-found: warn
