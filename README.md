@@ -7,7 +7,11 @@
 
 **[Скачать Hub для Windows x64](https://github.com/native-rs/hub/releases/latest)** · [Интерфейс Hub в Design](https://github.com/native-rs/design/blob/main/docs/released-ui.md#hub)
 
-[Карточка Clip в Hub 0.6.14](docs/screenshots/hub-0.6.14.png) · [Источник](https://github.com/native-rs/hub/actions/runs/50644398611/artifacts/17372713563). Окно самого Hub, установленного публичным `Hub-Setup-0.6.14-x64.exe`. Список отфильтрован по Clip.
+[![Установленный Hub 0.6.15: каталог](https://raw.githubusercontent.com/native-rs/design/08391e6c1d99766c7e30a3c7aa1d2c18638be53d/docs/screens/releases/hub-0.6.15-catalog.png)](https://github.com/native-rs/design/blob/08391e6c1d99766c7e30a3c7aa1d2c18638be53d/docs/screens/releases/hub-0.6.15-catalog.png)
+
+[![Hub 0.6.15: Flow и Clip после F5](https://raw.githubusercontent.com/native-rs/design/08391e6c1d99766c7e30a3c7aa1d2c18638be53d/docs/screens/releases/hub-0.6.15-f5.png)](https://github.com/native-rs/design/blob/08391e6c1d99766c7e30a3c7aa1d2c18638be53d/docs/screens/releases/hub-0.6.15-f5.png)
+
+[Оба обновления установлены](https://github.com/native-rs/design/blob/08391e6c1d99766c7e30a3c7aa1d2c18638be53d/docs/screens/releases/hub-0.6.15-complete.png) · [Повторная проверка F5](https://github.com/native-rs/design/blob/08391e6c1d99766c7e30a3c7aa1d2c18638be53d/docs/screens/releases/hub-0.6.15-rechecked.png). Реальное окно установленного **[Hub 0.6.15](https://github.com/native-rs/hub/releases/tag/v0.6.15)**, Windows Server 2025 x64. В первом кадре каталог без установленных компонентов, в тесте обновления две установленные программы: Flow 0.3.7 → 0.3.8 и Clip 0.9.10 → 0.9.12. [Источник и контрольные суммы](https://github.com/native-rs/design/blob/08391e6c1d99766c7e30a3c7aa1d2c18638be53d/docs/screens/releases/2026-12-24.md#hub-0615). Проверена установка и обновление с публичных 0.6.13/0.6.14 обоих семейств; это не подтверждение на пользовательской Windows 11. [Кадр 0.6.14](docs/screenshots/hub-0.6.14.png) сохранён в архиве.
 
 Для обновления проще нажать F5 в уже установленном Hub: он подберёт установщик той же семьи. При ручной загрузке не путай два файла: `Hub-Setup-<версия>-x64.exe` — обычный мастер Inno Setup, `Hub-Preview-Setup-<версия>-x64.exe` — общий установщик native. У каждого своя `.sha256`. Слово `Preview` в имени второго файла не делает выпуск предварительным.
 
@@ -37,7 +41,7 @@ Hub читает [манифесты SDK](https://github.com/native-rs/sdk/blob/
 
 «Отключить связь» в меню «…» возвращает приложению автономный режим. Это не удаляет приложение и не выключает его автозапуск. Выбор **Win+V** делается в самом Clip, **Win+Shift+S** — в Срезе. Без такого выбора сочетание остаётся у Windows, даже если Hub показывает «Связь включена».
 
-Не путай два статуса: «Новых версий нет» относится к обновлениям, а не к владельцу клавиши. У [проверенных версий из установщика native](docs/reviewed-binding-rollover.md) работающий Clip или Срез может подтвердить Hub, что освободил или вернул сочетание. Для обычного Inno или MSI Hub управляет только связью. Для новых совместимых native-setup выпусков Clip и Среза Hub проверяет их [подписанный манифест](docs/signed-release-binding.md) автоматически, без отдельного обновления Hub под каждую версию. Если проверка недоступна, Hub не обещает подтверждения горячей клавиши; приложения продолжают работать самостоятельно.
+Не путай два статуса: «Новых версий нет» относится к обновлениям, а не к владельцу клавиши. У [проверенных версий из установщика native](docs/reviewed-binding-rollover.md) работающий Clip или Срез может подтвердить Hub, что освободил или вернул сочетание. Для обычного Inno или MSI Hub управляет только связью. В Hub 0.6.15 для официальных native-setup Clip 0.9.12 и Среза 0.1.30 при явной смене связи проверяются [подписанный манифест](docs/signed-release-binding.md), регистрация и точный установленный EXE. Следующие совместимые подписанные выпуски этих двух приложений не требуют ручного добавления каждой версии в Hub; это не поддержка произвольных новых репозиториев и не новая привилегия для Inno/MSI/обычных EXE. Если проверка недоступна, Hub не обещает подтверждения горячей клавиши; приложения продолжают работать самостоятельно.
 
 ## Установка
 
