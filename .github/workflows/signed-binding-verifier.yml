@@ -1,0 +1,34 @@
+name: Signed binding verifier (inactive)
+on:
+  pull_request:
+    paths:
+      - 'crates/native-binding-release/**'
+      - '.github/workflows/signed-binding-verifier.yml'
+      - 'docs/signed-release-binding.md'
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --all-targets --manifest-path crates/native-binding-release/Cargo.toml
+      - name: Real published external artifact bytes, offline verification only
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --max-time 120 \
+            -o "$RUNNER_TEMP/real-fixture.zip" \
+            https://github.com/cli/cli/releases/download/v2.62.0/gh_2.62.0_macOS_arm64.zip
+          echo "fdb77f31b8a6dd23c3fd858758d692a45f7fc76383e37d475bdcae038df92afc  $RUNNER_TEMP/real-fixture.zip" | sha256sum -c
+          NATIVE_BINDING_TEST_REAL_ARTIFACT="$RUNNER_TEMP/real-fixture.zip" \
+            cargo test --locked --offline --manifest-path crates/native-binding-release/Cargo.toml \
+            genuine_github_public_artifact_bytes_offline -- --ignored
