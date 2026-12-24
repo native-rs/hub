@@ -81,7 +81,10 @@ struct SignerPin {
 }
 
 // No placeholder key, broad owner authorization or caller-provided signer.
-const APPROVED_SIGNER: Option<SignerPin> = None;
+const APPROVED_SIGNER: Option<SignerPin> = Some(SignerPin {
+    san: "https://github.com/native-rs/sdk/.github/workflows/release-binding-attest.yml@ead52698112592b8d5b1f03f4234eea478f3d260",
+    digest: "ead52698112592b8d5b1f03f4234eea478f3d260",
+});
 
 /// The pipeline has not yet been provisioned and reviewed for release signing.
 /// This deliberate gate prevents even a speculative remote owner lookup in the
@@ -106,7 +109,9 @@ pub enum Rejection {
 
 /// Signed proof fields intentionally mirror the existing exact-version Hub
 /// list. The attestation_* values refer to the real installed Windows
-/// evidence ZIP, not the keyless bundle itself.
+/// evidence ZIP, not the keyless bundle itself. The stage_* fields bind
+/// the exact immutable three-member handoff verified and independently
+/// installed in that same run/attempt, without giving signer draft writes.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proof {
@@ -128,6 +133,10 @@ pub struct Proof {
     pub exe: String,
     pub exe_bytes: u64,
     pub exe_sha256: String,
+    pub stage_job: u64,
+    pub stage_artifact: u64,
+    pub stage_sha256: String,
+    pub stage_receipt_sha256: String,
     pub attestation_run: u64,
     pub attestation_attempt: u64,
     pub attestation_job: u64,
@@ -150,7 +159,7 @@ struct Manifest {
 pub struct PublicMetadata<'a> {
     pub repository: &'a [u8],
     pub release: &'a [u8],
-    pub tag_commit: &'a [u8],
+    pub tag_ref: &'a [u8],
 }
 
 #[derive(Deserialize)]
@@ -163,6 +172,8 @@ struct GitHubRepo {
     id: u64,
     full_name: String,
     private: bool,
+    fork: bool,
+    default_branch: String,
     owner: GitHubOwner,
 }
 #[derive(Deserialize)]
@@ -185,7 +196,15 @@ struct GitHubAsset {
     browser_download_url: String,
 }
 #[derive(Deserialize)]
-struct GitHubCommit {
+struct GitHubTagRef {
+    #[serde(rename = "ref")]
+    name: String,
+    object: GitHubRefObject,
+}
+#[derive(Deserialize)]
+struct GitHubRefObject {
+    #[serde(rename = "type")]
+    kind: String,
     sha: String,
 }
 
@@ -260,6 +279,13 @@ fn decode_manifest(
         || !hex_len(&p.asset_sha256, 64)
         || !hex_len(&p.exe_sha256, 64)
         || !hex_len(&p.attestation_sha256, 64)
+        || !hex_len(&p.stage_sha256, 64)
+        || !hex_len(&p.stage_receipt_sha256, 64)
+        || p.stage_job == 0
+        || p.stage_artifact == 0
+        || p.stage_job == p.attestation_job
+        || p.stage_artifact == p.attestation_artifact
+        || p.stage_sha256 == p.attestation_sha256
         || p.release_id == 0
         || p.asset_id == 0
         || p.attestation_run == 0
@@ -305,7 +331,7 @@ fn check_public(
     manifest_bytes: &[u8],
     bundle_bytes: &[u8],
 ) -> Result<(), Rejection> {
-    if [metadata.repository, metadata.release, metadata.tag_commit]
+    if [metadata.repository, metadata.release, metadata.tag_ref]
         .iter()
         .any(|b| b.len() > MAX_METADATA)
     {
@@ -315,17 +341,23 @@ fn check_public(
         serde_json::from_slice(metadata.repository).map_err(|_| Rejection::WrongPublicRelease)?;
     let r: GitHubRelease =
         serde_json::from_slice(metadata.release).map_err(|_| Rejection::WrongPublicRelease)?;
-    let commit: GitHubCommit =
-        serde_json::from_slice(metadata.tag_commit).map_err(|_| Rejection::WrongPublicRelease)?;
+    let tag: GitHubTagRef =
+        serde_json::from_slice(metadata.tag_ref).map_err(|_| Rejection::WrongPublicRelease)?;
     if repo.id != p.repo_id
         || repo.full_name != p.repo
         || repo.private
+        || repo.fork
+        || repo.default_branch != "main"
         || repo.owner.id != OWNER_ID
         || repo.owner.login != OWNER
         || r.id != p.release_id
         || r.tag_name != p.tag
         || r.target_commitish != p.commit
-        || commit.sha != p.commit
+        // An exact lightweight refs/tags route, never /commits/{tag}
+        // (which can also resolve a same-named branch).
+        || tag.name != format!("refs/tags/{}", p.tag)
+        || tag.object.kind != "commit"
+        || tag.object.sha != p.commit
         || r.draft
         || r.prerelease
         || !r.published_at.as_ref().is_some_and(|s| !s.is_empty())
@@ -494,7 +526,20 @@ pub fn verify_release(
     manifest_bytes: &[u8],
     bundle_bytes: &[u8],
 ) -> Result<VerifiedRelease, Rejection> {
-    let signer = APPROVED_SIGNER.ok_or(Rejection::NotProvisioned)?;
+    verify_release_with_signer(APPROVED_SIGNER, component, installed_version, metadata, manifest_bytes, bundle_bytes)
+}
+
+// Private policy seam: no public API accepts a caller-selected trust anchor.
+// Keep the negative no-authority test even after real production provisioning.
+fn verify_release_with_signer(
+    signer: Option<SignerPin>,
+    component: Component,
+    installed_version: &str,
+    metadata: PublicMetadata<'_>,
+    manifest_bytes: &[u8],
+    bundle_bytes: &[u8],
+) -> Result<VerifiedRelease, Rejection> {
+    let signer = signer.ok_or(Rejection::NotProvisioned)?;
     if bundle_bytes.is_empty() || bundle_bytes.len() > MAX_BUNDLE {
         return Err(Rejection::BadBundle);
     }

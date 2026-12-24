@@ -1,0 +1,114 @@
+{
+  "native.clip": {
+    "repo": "native-rs/clip",
+    "repo_id": 1491166842,
+    "tag": "v0.9.12",
+    "commit": "52052d672f335c262bbb6ab861e7bd5a2079de71",
+    "release_id": 495857000,
+    "manifest": {
+      "id": 933447277,
+      "bytes": 1179,
+      "sha": "f5b884d2265cdc71c17368dd05877aad0778b6fa0c46ccf11f9c15a94caf4541",
+      "name": "native.binding-release.v1.json"
+    },
+    "bundle": {
+      "id": 933447558,
+      "bytes": 10745,
+      "sha": "774d909b623f5a47f45c65e777893ad39be37ef8f7e0faa79a1baace79410f8c",
+      "name": "native.binding-release.v1.sigstore.json"
+    },
+    "setup": {
+      "id": 933423536,
+      "bytes": 6540156,
+      "sha": "d18aba2cb3677e518051f9860031b8ff0565bb696fa6b3a214f78fd86feaa77b",
+      "name": "Clip-Preview-Setup-0.9.12-x64.exe"
+    },
+    "exe": {
+      "sha": "7773772fa75b96633a6643ef1a82612c8384bb26d81b16f840af1215eeb19e10",
+      "bytes": 17699328
+    },
+    "stage": {
+      "job": 159320754752,
+      "artifact": 17752063916,
+      "sha": "1f83ce1ded6219341e9ad817b67f1cecac2d8404a4a5b8a887e78bd69ff90d2a",
+      "receipt_sha": "806af6bb944619b4f1795b6232bac5360130164a0c68354af5a006f0eddc41f6"
+    },
+    "ordinary": {
+      "inno": {
+        "setup": {
+          "id": 933424233,
+          "bytes": 6506777,
+          "sha": "050e2fe73b937045292ae38a796817d07086156fe533d80fbb6edc4a43e0da63",
+          "name": "Clip-Setup-0.9.12.exe"
+        },
+        "exe": {
+          "sha": "8d1d3181ce4bee3e4cda15522991842312cbf32e4861d4ccb9d79b3640944cec",
+          "bytes": 17740800
+        }
+      }
+    }
+  },
+  "native.srez": {
+    "repo": "native-rs/srez",
+    "repo_id": 1491166455,
+    "tag": "v0.1.30",
+    "commit": "82916afc2d8e118a5384c7636e020b8284fd84a8",
+    "release_id": 495778784,
+    "manifest": {
+      "id": 933092174,
+      "bytes": 1176,
+      "sha": "4abd69db6c421c3e4c3d2c77e6a7b929fa3bbeb304fd6a82067c870b38e35d5e",
+      "name": "native.binding-release.v1.json"
+    },
+    "bundle": {
+      "id": 933092330,
+      "bytes": 10727,
+      "sha": "88d665f4be86b6d2118e40aa56217be8a212abde46e72a89fdc8844df66a023b",
+      "name": "native.binding-release.v1.sigstore.json"
+    },
+    "setup": {
+      "id": 933077930,
+      "bytes": 16869747,
+      "sha": "2c61378e363cc0d453671fd11d34414a4252aa4110a085bf44e0e2221a27caf9",
+      "name": "Srez-Preview-Setup-0.1.30-x64.exe"
+    },
+    "exe": {
+      "sha": "e23b03a69df5d438c9f5f15931eadf64b22440739729b6add9ea2029dac59e47",
+      "bytes": 2585088
+    },
+    "stage": {
+      "job": 159278845820,
+      "artifact": 17746704818,
+      "sha": "cc486c8420a276b57445a34740dfcd2500412612c1f79d47575ae704cfd5e51a",
+      "receipt_sha": "ee8c465247e4a13ce3102507ceb92cafd60307d452b170811c739319e6a43ee1"
+    },
+    "ordinary": {
+      "msi": {
+        "setup": {
+          "id": 933076884,
+          "bytes": 16939008,
+          "sha": "e02db9d5b0621aa524b8106d7087540afff3485a49e2fd81a170de33a6616f1c",
+          "name": "Srez-0.1.30-x64.msi"
+        },
+        "exe": {
+          "sha": "15b9e277f6eff7f47b5d96dcd441d6cb7a8925fd3d1850acf168d112b022f2cb",
+          "bytes": 2614784
+        },
+        "arp": "{2EBC3BC9-52C7-57C9-979B-9DF7EA71F47D}"
+      },
+      "exe": {
+        "setup": {
+          "id": 933077444,
+          "bytes": 18408960,
+          "sha": "aa102a0ac4378630811607b204ec9a1a567ef1255767b76dcfa0bec932974435",
+          "name": "SrezSetup-0.1.30-x64.exe"
+        },
+        "exe": {
+          "sha": "15b9e277f6eff7f47b5d96dcd441d6cb7a8925fd3d1850acf168d112b022f2cb",
+          "bytes": 2614784
+        },
+        "arp": "{2EBC3BC9-52C7-57C9-979B-9DF7EA71F47D}"
+      }
+    }
+  }
+}

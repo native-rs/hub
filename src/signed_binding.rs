@@ -56,7 +56,8 @@ fn invalid() -> io::Error {
 struct Routes {
     base: String,
     release: String,
-    commit: String,
+    tag_ref: String,
+    downloads: String,
 }
 fn routes(component: Component, version: &str) -> io::Result<Routes> {
     if version.len() > 32 || crate::packages::number(version).is_none() {
@@ -65,7 +66,11 @@ fn routes(component: Component, version: &str) -> io::Result<Routes> {
     let base = format!("https://api.github.com/repos/{}", component.repository());
     Ok(Routes {
         release: format!("{base}/releases/tags/v{version}"),
-        commit: format!("{base}/commits/v{version}"),
+        tag_ref: format!("{base}/git/ref/tags/v{version}"),
+        downloads: format!(
+            "https://github.com/{}/releases/download/v{version}",
+            component.repository()
+        ),
         base,
     })
 }
@@ -162,22 +167,25 @@ fn fetch(component: Component, version: &str) -> io::Result<Option<VerifiedRelea
     let route = routes(component, version)?;
     let budget = Budget::new();
     let release = budget.get(&route.release, MAX_METADATA, false)?;
-    let Some([manifest_id, bundle_id]) = select_proof_assets(&release)? else {
+    let Some(_asset_ids) = select_proof_assets(&release)? else {
         return Ok(None);
     };
     let repository = budget.get(&route.base, MAX_METADATA, false)?;
-    let commit = budget.get(&route.commit, MAX_METADATA, false)?;
-    let get_asset =
-        |id, cap| budget.get(&format!("{}/releases/assets/{id}", route.base), cap, true);
-    let manifest = get_asset(manifest_id, MAX_MANIFEST)?;
-    let bundle = get_asset(bundle_id, MAX_BUNDLE)?;
+    let tag_ref = budget.get(&route.tag_ref, MAX_METADATA, false)?;
+    // Download the small sidecars directly from their fixed canonical
+    // public release URLs; spend REST quota only on fresh identity metadata.
+    // The verifier still checks the exact distinct asset IDs, uploaded state,
+    // canonical URLs, byte sizes and SHA-256 from the release response.
+    let get_asset = |name, cap| budget.get(&format!("{}/{name}", route.downloads), cap, true);
+    let manifest = get_asset("native.binding-release.v1.json", MAX_MANIFEST)?;
+    let bundle = get_asset("native.binding-release.v1.sigstore.json", MAX_BUNDLE)?;
     let verified = native_binding_release::verify_release(
         component,
         version,
         PublicMetadata {
             repository: &repository,
             release: &release,
-            tag_commit: &commit,
+            tag_ref: &tag_ref,
         },
         &manifest,
         &bundle,
@@ -211,6 +219,7 @@ impl Request {
 struct Work {
     request: Request,
     desired: Option<bool>,
+    invalidated: bool,
     started: Instant,
     result: Receiver<io::Result<Option<VerifiedRelease>>>,
 }
@@ -228,7 +237,19 @@ impl Pending {
         self.work.iter().any(|w| w.desired.is_some())
     }
 
+    /// Installation/removal or identity change invalidates this lookup
+    /// permanently, even if a subsequent installation has the same path
+    /// and version. Keep its worker slot until completion, not its result.
     pub fn cancel(&mut self, id: &str) {
+        if let Some(w) = self.work.iter_mut().find(|w| w.request.id == id) {
+            w.desired = None;
+            w.invalidated = true;
+        }
+    }
+
+    /// Another explicit click may retarget an otherwise still-valid lookup.
+    /// Clear the old choice first so a failed new marker write cannot apply it.
+    pub fn supersede_choice(&mut self, id: &str) {
         if let Some(w) = self.work.iter_mut().find(|w| w.request.id == id) {
             w.desired = None;
         }
@@ -237,7 +258,10 @@ impl Pending {
     // True means a fresh proof is being checked for this explicit link action.
     // False means no active signer; retain the old link-only behavior.
     pub fn start(&mut self, request: Request) -> io::Result<bool> {
-        if !native_binding_release::provisioned() {
+        self.start_if_provisioned(request, native_binding_release::provisioned())
+    }
+    fn start_if_provisioned(&mut self, request: Request, provisioned: bool) -> io::Result<bool> {
+        if !provisioned {
             return Ok(false);
         }
         let component = request.component().ok_or_else(invalid)?;
@@ -256,6 +280,7 @@ impl Pending {
         self.work.push(Work {
             request,
             desired,
+            invalidated: false,
             started: Instant::now(),
             result,
         });
@@ -264,8 +289,9 @@ impl Pending {
 
     fn retarget(&mut self, request: &Request) -> io::Result<bool> {
         if let Some(w) = self.work.iter_mut().find(|w| w.request.id == request.id) {
-            if w.started.elapsed() >= LOOKUP_BUDGET || !request.same_installation(&w.request) {
+            if w.invalidated || w.started.elapsed() >= LOOKUP_BUDGET || !request.same_installation(&w.request) {
                 w.desired = None;
+                w.invalidated = true;
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             w.desired = Some(request.enabled);
@@ -293,6 +319,7 @@ impl Pending {
                 // threads through repeated clicks. A late result has no effect.
                 Err(TryRecvError::Empty) => {
                     let w = &mut self.work[i];
+                    w.invalidated = true;
                     if let Some(enabled) = w.desired.take() {
                         let mut request = w.request.clone();
                         request.enabled = enabled;
@@ -325,8 +352,12 @@ mod tests {
             "https://api.github.com/repos/native-rs/clip/releases/tags/v0.9.10"
         );
         assert_eq!(
-            r.commit,
-            "https://api.github.com/repos/native-rs/clip/commits/v0.9.10"
+            r.tag_ref,
+            "https://api.github.com/repos/native-rs/clip/git/ref/tags/v0.9.10"
+        );
+        assert_eq!(
+            r.downloads,
+            "https://github.com/native-rs/clip/releases/download/v0.9.10"
         );
         for bad in [
             "../0.9.10",
@@ -374,9 +405,13 @@ mod tests {
             version: "0.9.10".into(),
             enabled: true,
         };
-        assert!(!p.start(r).unwrap());
+        assert!(!p.start_if_provisioned(r.clone(), false).unwrap());
         assert!(!p.busy());
         assert!(p.poll().is_none());
+        let mut foreign = r;
+        foreign.id = "native.other".into();
+        assert_eq!(p.start_if_provisioned(foreign, true).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(p.work.is_empty());
     }
 
     fn fixture_req() -> Request {
@@ -398,6 +433,7 @@ mod tests {
         pending.work.push(Work {
             request: fixture_req(),
             desired: Some(true),
+            invalidated: false,
             started,
             result,
         });
@@ -409,6 +445,7 @@ mod tests {
         let (mut pending, send) = pending_fixture(Instant::now());
         let mut next = fixture_req();
         next.enabled = false;
+        pending.supersede_choice("native.clip");
         assert!(pending.retarget(&next).unwrap());
         assert_eq!(pending.work.len(), 1);
         send.send(Ok(None)).unwrap();
@@ -457,7 +494,13 @@ mod tests {
         assert_eq!(reply.err().unwrap().kind(), io::ErrorKind::TimedOut);
         let (mut pending, send) = pending_fixture(Instant::now());
         pending.cancel("native.clip");
+        // Even a same-path/same-version reinstall and a new explicit click
+        // cannot revive a pre-install authority check.
+        pending.supersede_choice("native.clip");
+        assert_eq!(pending.retarget(&fixture_req()).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert!(!pending.busy());
         send.send(Ok(None)).unwrap();
         assert!(pending.poll().is_none());
+        assert!(pending.work.is_empty());
     }
 }

@@ -1,16 +1,29 @@
 param([Parameter(Mandatory)][ValidateSet('native','msi','exe')][string]$Family,
       [Parameter(Mandatory)][string]$HubSetupFile,
-      [ValidateSet('v0.1.26','v0.1.27')][string]$ReviewedTag='v0.1.26',
-      [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner)
+      [ValidateSet('v0.1.26','v0.1.27','v0.1.30')][string]$ReviewedTag='v0.1.26',
+      [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner,[switch]$SignedFixture)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or !(($env:GITHUB_EVENT_NAME -ceq 'pull_request') -or ($env:GITHUB_EVENT_NAME -in 'push','workflow_dispatch' -and $env:GITHUB_REF -ceq 'refs/heads/main'))){throw 'Only permitted on the isolated candidate runner'}
 foreach($token in 'GH_TOKEN','GITHUB_TOKEN','NATIVE_GITHUB_TOKEN'){if([Environment]::GetEnvironmentVariable($token)){throw 'Credential must not be present when running product binaries'}}
 $work=Join-Path $env:RUNNER_TEMP 'hub-exact-staged-srez'
-$evidence=Get-Content (Join-Path $work 'proof.json') -Raw | ConvertFrom-Json
+if($SignedFixture){
+    if($Family -ceq 'native' -or $ReviewedTag -cne 'v0.1.30'){throw 'Only independently reviewed signed-release ordinary families'}
+    . "$PSScriptRoot/signed-public-fixture.ps1"
+    $f=Get-VerifiedSignedFixture 'srez' $ReviewedTag $Family
+    $row=$f.ordinary
+    $evidence=[pscustomobject]@{
+        asset_name=$row.setup.name;asset_bytes=$row.setup.bytes;asset_sha256=$row.setup.sha
+        installed_exe_bytes=$row.exe.bytes;installed_exe_sha256=$row.exe.sha;arp_identity=$row.arp
+    }
+    $file=$f.setup
+}else{
+    if($ReviewedTag -ceq 'v0.1.30'){throw 'Do not use the historical staged recipe for a signed release'}
+    $evidence=Get-Content (Join-Path $work 'proof.json') -Raw | ConvertFrom-Json
+    $file=(Get-Item -LiteralPath (Join-Path $work $evidence.asset_name)).FullName
+}
 $version=$ReviewedTag.Substring(1)
 $expectedFile=switch($Family){native{"Srez-Preview-Setup-$version-x64.exe"};msi{"Srez-$version-x64.msi"};exe{"SrezSetup-$version-x64.exe"}}
 if($evidence.asset_name -cne $expectedFile){throw 'Reviewed provider family or version does not match the authorized package'}
-$file=(Get-Item -LiteralPath (Join-Path $work $evidence.asset_name)).FullName
 if((Get-Item $file).Length -ne $evidence.asset_bytes -or (Get-FileHash $file).Hash -ine $evidence.asset_sha256){throw 'Staged asset changed after verification'}
 if($Family -ceq 'native'){
     & "$PSScriptRoot/srez.ps1" -Candidate $file -HubSetupFile $HubSetupFile -ExpectedHubInner $ExpectedHubInner -ReviewedTag $ReviewedTag
@@ -59,7 +72,7 @@ $out=(New-Item -ItemType Directory -Force "candidate-hub-$Family-evidence").Full
 $hub=Open-InstalledHubLink $hubExe $out
 try{
     Start-Sleep -Milliseconds 4500
-    Invoke-HubLinkMenu $hub 'native.srez' $false '01-older-routing-off'
-    Invoke-HubLinkMenu $hub 'native.srez' $true '02-older-routing-on'
+    Invoke-HubLinkMenu $hub 'native.srez' $false '01-older-routing-off' -WaitSigned:$SignedFixture
+    Invoke-HubLinkMenu $hub 'native.srez' $true '02-older-routing-on' -WaitSigned:$SignedFixture
     if((Get-FileHash $installed).Hash -ine $evidence.installed_exe_sha256 -or (Get-Process Srez -ErrorAction SilentlyContinue)){throw 'Unsupported family not left alone'}
 }finally{[void]$hub.Proc.CloseMainWindow()}

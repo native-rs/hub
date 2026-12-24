@@ -2,3 +2,6 @@
 /dist/
 *.res
 *.log
+
+/crates/native-binding-release/target/
+__pycache__/

@@ -25,6 +25,10 @@
     "attestation_job": 157463094102,
     "attestation_artifact": 17523274747,
     "attestation_sha256": "90f91fc4c36d4532317b209c3cab08255a2556655491b838aa92ea12da79aaa3",
-    "attestation_attempt": 1
+    "attestation_attempt": 1,
+    "stage_job": 1,
+    "stage_artifact": 2,
+    "stage_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "stage_receipt_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
   }
 }

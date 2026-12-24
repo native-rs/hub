@@ -1,6 +1,7 @@
 # Run only against real publisher assets on the disposable hosted Windows desktop.
 param([Parameter(Mandatory)][string]$HubSetup,[Parameter(Mandatory)][string]$HubBinarySha,
-      [Parameter(Mandatory)][ValidateSet('native','inno')][string]$Family)
+      [Parameter(Mandatory)][ValidateSet('native','inno')][string]$Family,
+      [Parameter(Mandatory)][ValidateSet('0.9.9','0.9.10')][string]$ClipOldVersion)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_ACTIONS -cne 'true' -or
    $env:GITHUB_EVENT_NAME -notin @('pull_request','push','workflow_dispatch') -or
@@ -8,7 +9,7 @@ if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_
    [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA' -or ![Environment]::UserInteractive){throw 'Isolated hosted Windows STA desktop only'}
 foreach($v in 'GH_TOKEN','GITHUB_TOKEN','NATIVE_GITHUB_TOKEN'){if([Environment]::GetEnvironmentVariable($v)){throw 'Only anonymous public updates permitted'}}
 $base=$env:LOCALAPPDATA
-$evidence=Join-Path $env:RUNNER_TEMP "history-F5-$Family"
+$evidence=Join-Path $env:RUNNER_TEMP "history-F5-$Family-$ClipOldVersion"
 $null=New-Item $evidence -ItemType Directory
 $arpBase='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $runRoot='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -20,16 +21,27 @@ $flowInbox=Join-Path $base 'native\Flow\inbox'
 $programs=[Environment]::GetFolderPath('Programs')
 $familyNative=$Family -ceq 'native'
 if((Test-Path $clipProfile) -or (Test-Path (Join-Path $base 'native')) -or (Get-Process Buffer,Flow,Hub,Shell -ErrorAction SilentlyContinue) -or $env:BUFFER_TEST_DIR){throw 'Require empty disposable application/profile state'}
+# Independent test-only receipts from the actual public signed release. The
+# runtime sees neither the fixture table nor a built-in per-version allowance.
+$published=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'qa-live-binding/public-signed-proofs.json')|ConvertFrom-Json -AsHashtable
+$current=$published['native.clip']
+if(!$current -or $current.tag -cne 'v0.9.12' -or $current.repo -cne 'native-rs/clip'){throw 'Missing exact current signed release fixture'}
+$priorHashes=@{
+ '0.9.9'=@{native='c20117c8e910a037913f87cccf65cae86dce2ebce2962dc21abb96fe7a1b2ce2';inno='e647eeda0889e64f675ffea333acb5f3df40c8d17901d8b66e041e6233e90be4'}
+ '0.9.10'=@{native='6b5907614214c48703419ef323d35b69eed9b9fa6f063e785ba6ab597524dd73';inno='ee8d9ae18d7469bc00a0ff35aca93348a3bbcfc8e52dad7a8f0277a5cf08ffa9'}
+}
+if(@((Get-Content assets/runtime-binding.v1.json -Raw|ConvertFrom-Json).rows|Where-Object {$_.component -ceq 'native.clip' -and $_.tag -ceq $current.tag}).Count){throw 'Latest signed Clip is not a dynamic proof if added to static table'}
+$newSetup=if($familyNative){$current.setup}else{$current.ordinary.inno.setup}
+$newExe=if($familyNative){$current.exe}else{$current.ordinary.inno.exe}
+if(!$newSetup -or !$newExe){throw 'Missing exact current installer family and installed PE receipt'}
 $specs=@{
  clip=@{
-  repo='native-rs/clip';old='0.9.9';new='0.9.10';exe='Buffer.exe';asset=if($familyNative){'Clip-Preview-Setup-0.9.9-x64.exe'}else{'Clip-Setup-0.9.9.exe'}
-  sha=if($familyNative){'c20117c8e910a037913f87cccf65cae86dce2ebce2962dc21abb96fe7a1b2ce2'}else{'e647eeda0889e64f675ffea333acb5f3df40c8d17901d8b66e041e6233e90be4'}
+  repo='native-rs/clip';old=$ClipOldVersion;new=$current.tag.Substring(1);exe='Buffer.exe';asset=if($familyNative){"Clip-Preview-Setup-$ClipOldVersion-x64.exe"}else{"Clip-Setup-$ClipOldVersion.exe"}
+  sha=$priorHashes[$ClipOldVersion][$Family]
   key=if($familyNative){'native.Clip.Preview_is1'}else{'Buffer.Clipboard_is1'}
   other=if($familyNative){'Buffer.Clipboard_is1'}else{'native.Clip.Preview_is1'}
   dir=if($familyNative){'Programs\native\Clip Preview'}else{'Programs\Buffer'}
-  newPE=if($familyNative){'e486cf604e7d2b8d2626fdce37a8046af0e43963aef399d8a086b09b5b4f3d8e'}else{'7ef0631f8e4232b47997cb3e78e9d38296b633455132a052cbc018bdc578a4a6'}
-  size=if($familyNative){17699328}else{17740800};newSetup=if($familyNative){'6b5907614214c48703419ef323d35b69eed9b9fa6f063e785ba6ab597524dd73'}else{'ee8d9ae18d7469bc00a0ff35aca93348a3bbcfc8e52dad7a8f0277a5cf08ffa9'}
-  final=if($familyNative){'Clip-Preview-Setup-0.9.10-x64.exe'}else{'Clip-Setup-0.9.10.exe'}
+  newPE=$newExe.sha;size=$newExe.bytes;newSetup=$newSetup.sha;final=$newSetup.name
  }
  flow=@{
   repo='native-rs/flow';old='0.3.7';new='0.3.8';exe='Flow.exe';asset=if($familyNative){'Flow-Preview-Setup-0.3.7-x64.exe'}else{'Flow-Setup-0.3.7-x64.exe'}
@@ -142,10 +154,10 @@ function Check-WinV($p,[bool]$opens){
   Focus-HubLink $hub
  }
 }
-function Choose-Clip99($p){
+function Choose-ClipPrior($p){
  Alt-Clip $p
  $h=[NativeHubLinkQa]::GetForegroundWindow()
- function Point-99($right,$top){
+ function Point-Prior($right,$top){
    if([NativeHubLinkQa]::GetForegroundWindow() -ne $h -or [HistoryOwner]::Owner($h) -ne $p.Id){throw 'Refusing click outside the exact Clip panel'}
    $r=[NativeHubLinkQa+Rect]::new();$pt=[NativeHubLinkQa+Point]::new()
    if(![NativeHubLinkQa]::GetClientRect($h,[ref]$r) -or [NativeHubLinkQa]::GetDpiForWindow($h) -ne 96){throw 'Unexpected public baseline window DPI'}
@@ -153,8 +165,8 @@ function Choose-Clip99($p){
    if(![NativeHubLinkQa]::ClientToScreen($h,[ref]$pt) -or ![NativeHubLinkQa]::SetCursorPos($pt.X,$pt.Y)){throw 'Client point unavailable'}
    Start-Sleep -Milliseconds 140;[NativeHubLinkQa]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[NativeHubLinkQa]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
  }
- Point-99 62 22;Start-Sleep -Milliseconds 250;$script:keyboard.SendKeys('{END}{ENTER}');Start-Sleep -Milliseconds 500;Point-99 36 93
- Wait-ForHubUi {Test-Path -LiteralPath $consent -PathType Container} 'Actual Clip 0.9.9 settings did not grant the local choice'
+ Point-Prior 62 22;Start-Sleep -Milliseconds 250;$script:keyboard.SendKeys('{END}{ENTER}');Start-Sleep -Milliseconds 500;Point-Prior 36 93
+ Wait-ForHubUi {Test-Path -LiteralPath $consent -PathType Container} "Actual Clip $ClipOldVersion settings did not grant the local choice"
  Hide-ClipIfVisible $p;Check-WinV $p $true
 }
 function Gen-Text($v){
@@ -219,9 +231,16 @@ try{
  Start-Sleep -Milliseconds 1050
  if((Test-Path $consent) -or (Test-Path $sysChoice)){throw 'Unexpected hotkey setting for a fresh fixture'}
  $priorConsent=$null
- if($familyNative){Choose-Clip99 $oldClip;$priorConsent=(Get-Item -LiteralPath $consent).CreationTimeUtc.Ticks}
- foreach($id in 'flow','clip'){Invoke-HubLinkMenu $hub "native.$id" $false "disable-$id"}
+ if($familyNative){Choose-ClipPrior $oldClip;$priorConsent=(Get-Item -LiteralPath $consent).CreationTimeUtc.Ticks}
+ foreach($id in 'flow','clip'){
+   $unsignedNative=($familyNative -and $id -ceq 'clip' -and $ClipOldVersion -ceq '0.9.10')
+   Invoke-HubLinkMenu $hub "native.$id" $false "disable-$id" -WaitSigned:$unsignedNative
+ }
  $flags=@{};foreach($id in 'clip','flow'){$f=Get-Item (Join-Path $base "native/components/native.$id.off");$flags[$id]=@{sha=Sha $f.FullName;created=$f.CreationTimeUtc.Ticks}}
+ # The actual preceding .10 has no signed-release authority (and is NOT
+ # entered in the static table). Let its own independent alternate shortcut
+ # reconcile the already requested off link. Never credit this to a Hub ACK.
+ if($familyNative -and $ClipOldVersion -ceq '0.9.10'){Alt-Clip $oldClip;Hide-ClipIfVisible $oldClip}
  Check-WinV $oldClip $false;Alt-Clip $oldClip;Hide-ClipIfVisible $oldClip
  $startHash=Data-Hash;Gen-Text $a;Wait-ForHubUi {$x=Data-Hash;return $x -and $x -ne $startHash} 'Old Clip did not store A'
  $aHash=Data-Hash;Gen-Text $b;Wait-ForHubUi {$x=Data-Hash;return $x -and $x -ne $aHash} 'Old Clip did not store B'
@@ -295,29 +314,29 @@ try{
  Wait-ForHubUi {$script:df=Get-Process Flow -ErrorAction SilentlyContinue|Where-Object Path -ieq $after.flow.exe|Select-Object -First 1;return $script:df -and (Copy-Control $script:df)} 'Old draft not visible in installed Flow after update'
  if((Test-Path (Join-Path $dest (Split-Path -Leaf $src))) -or @(Get-ChildItem (Join-Path $base 'native\Flow\jobs') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count){throw 'Transfer began without consent'}
  Idle-Flow $script:df
+ # F5 left the Updates filter open. Return through the real All programs
+ # sidebar on the guarded 1024x720, 96-DPI desktop before looking up Clip.
+ # The final .off / .on assertion below independently proves the right row.
+ Focus-HubLink $hub
+ $null=Get-HubOrigin $hub
+ $allPrograms=[LiveHubInput+Point]::new();$allPrograms.X=90;$allPrograms.Y=147
+ Click $w $allPrograms;Start-Sleep -Milliseconds 350
  if($familyNative){
-   # F5 left the Updates filter open. Return through the real All programs
-   # sidebar on the guarded 1024x720, 96-DPI desktop before looking up Clip.
-   # The final .off / .on assertion below independently proves the right row.
-   Focus-HubLink $hub
-   $null=Get-HubOrigin $hub
-   $allPrograms=[LiveHubInput+Point]::new();$allPrograms.X=90;$allPrograms.Y=147
-   Click $w $allPrograms;Start-Sleep -Milliseconds 350
-   # Without an approved exact runtime proof for .10, this Hub menu is
-   # link-only. The installed app independently reconciles on an explicit
-   # alternate shortcut. Do not equate the marker write to a live ACK.
-   Invoke-HubLinkMenu $hub 'native.clip' $true 'after-upgrade-native-clip-on'
-   Check-WinV $newClip $false
-   Alt-Clip $newClip;Hide-ClipIfVisible $newClip
-   Check-WinV $newClip $true
-   Invoke-HubLinkMenu $hub 'native.clip' $false 'after-upgrade-native-clip-off'
-   Alt-Clip $newClip;Hide-ClipIfVisible $newClip
-   Check-WinV $newClip $false
+   # The new signed release must reconcile live through Hub, without an
+   # independent Clip open, a restart, or a handwritten static version row.
+   Invoke-HubLinkMenu $hub 'native.clip' $true 'after-upgrade-native-clip-on' -WaitSigned;Check-WinV $newClip $true
+   Invoke-HubLinkMenu $hub 'native.clip' $false 'after-upgrade-native-clip-off' -WaitSigned;Check-WinV $newClip $false
    if((Get-Item $consent).CreationTimeUtc.Ticks -ne $priorConsent){throw 'Hub cycled the saved choice rather than using prior user consent'}
+ }else{
+   # The public, valid native signature for the same version cannot
+   # authorize this distinct Inno-family process or manufacture consent.
+   Invoke-HubLinkMenu $hub 'native.clip' $true 'after-upgrade-inno-clip-on' -WaitSigned;Check-WinV $newClip $false
+   Invoke-HubLinkMenu $hub 'native.clip' $false 'after-upgrade-inno-clip-off' -WaitSigned;Check-WinV $newClip $false
+   if((Test-Path $consent) -or (Test-Path $sysChoice) -or (Get-Process Buffer).Id -ne $newClip.Id){throw 'An unreviewed Inno owner was changed or restarted'}
  }
- $report.result='PASS';$report.exact_pes=@{clip=$after.clip.sha;flow=$after.flow.sha};$report.release_versions=@{clip=$after.clip.version;flow=$after.flow.version}
+ $report.result='PASS';$report.clip_from=$ClipOldVersion;$report.exact_pes=@{clip=$after.clip.sha;flow=$after.flow.sha};$report.release_versions=@{clip=$after.clip.version;flow=$after.flow.version}
  $report.native_clip_resident_restored_without_launch=$familyNative;$report.inno_explicit_refusal_and_retry=!$familyNative
- $report.earlier_history_retrieved=$true;$report.draft_retained_before_consent=$true;$report.preserved_off=$true;$report.no_new_consent=$true;$report.prior_positive_consent_unchanged=$familyNative;$report.clip_live_ack_expected=$false;$report.explicit_alternate_shortcut_reconciles=$familyNative;$report.second_check_clean=$true
+ $report.earlier_history_retrieved=$true;$report.draft_retained_before_consent=$true;$report.preserved_off=$true;$report.no_new_consent=$true;$report.prior_positive_consent_unchanged=$familyNative;$report.clip_live_ack_expected=$familyNative;$report.prior_unsigned_alternate_reconciles=($familyNative -and $ClipOldVersion -ceq '0.9.10');$report.second_check_clean=$true
 } catch {
  $report.error=$_.Exception.Message
  $report.failed_at=$_.ScriptStackTrace

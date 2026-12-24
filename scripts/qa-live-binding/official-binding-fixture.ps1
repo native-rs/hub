@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('clip','srez','clip-old','srez-old','clip-inno')][string]$Provider,
+param([Parameter(Mandatory)][ValidateSet('clip','srez','clip-old','srez-old','clip-inno','clip-signed','srez-signed')][string]$Provider,
       [Parameter(Mandatory)][string]$HubSetup,
       [ValidatePattern('^v\d+\.\d+\.\d+$')][string]$ReviewedTag,
       [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$HubBinarySha)
@@ -7,6 +7,17 @@ if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_
 $setup=(Resolve-Path -LiteralPath $HubSetup).Path
 $table=Get-Content assets/runtime-binding.v1.json -Raw | ConvertFrom-Json
 $tool=$Provider.Split('-')[0]
+if($Provider.EndsWith('-signed')){
+    if(!$ReviewedTag){throw 'Explicit reviewed public signed tag required'}
+    . "$PSScriptRoot/signed-public-fixture.ps1"
+    $f=Get-VerifiedSignedFixture $tool $ReviewedTag
+    if($tool -ceq 'clip'){
+        & "$PSScriptRoot/clip.ps1" -ProviderSetupFile $f.setup -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha -SignedManifest $f.manifest
+    }else{
+        & "$PSScriptRoot/srez.ps1" -Candidate $f.setup -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha -SignedManifest $f.manifest
+    }
+    return
+}
 # Historical public versions stay fixed as real regressions, independent of row order.
 $baselineTag=if($tool -ceq 'clip'){'v0.9.8'}else{'v0.1.25'}
 if(!$ReviewedTag){ $ReviewedTag=$baselineTag }
@@ -69,8 +80,8 @@ $out=(New-Item -ItemType Directory -Force "candidate-hub-$Provider-evidence").Fu
 $hub=Open-InstalledHubLink $hubExe $out
 try{
     Start-Sleep -Milliseconds 4500
-    Invoke-HubLinkMenu $hub $p.component $false '01-older-routing-off'
-    Invoke-HubLinkMenu $hub $p.component $true '02-older-routing-on'
+    Invoke-HubLinkMenu $hub $p.component $false '01-older-routing-off' -WaitSigned
+    Invoke-HubLinkMenu $hub $p.component $true '02-older-routing-on' -WaitSigned
     if((Get-FileHash $app).Hash -ne $before -or (Get-Process ([IO.Path]::GetFileNameWithoutExtension($p.exe)) -ErrorAction SilentlyContinue)){
         throw 'Routing unnecessarily updated or started an unsupported owner'
     }

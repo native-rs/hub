@@ -200,7 +200,7 @@ pub(crate) fn set(
     use native_bridge::integration_binding::synchronize;
     use std::io::ErrorKind;
     // A later click supersedes any still-checking request for this owner.
-    pending.cancel(id);
+    pending.supersede_choice(id);
     let Some(owner) = owner(id).filter(|_| APPROVED.iter().any(|r| r.component == id)) else {
         return super::perform(
             catalog,
@@ -383,7 +383,9 @@ mod tests {
         for v in ["0.9.8","0.9.9"] { assert!(statically_known("native.clip",v)); }
         for v in ["0.1.25","0.1.26","0.1.27"] { assert!(statically_known("native.srez",v)); }
         assert!(!statically_known("native.clip","0.9.10"));
+        assert!(!statically_known("native.clip","0.9.12"));
         assert!(!statically_known("native.srez","0.1.28"));
+        assert!(!statically_known("native.srez","0.1.30"));
         assert!(!statically_known("native.clip","0.1.27"));
     }
 
