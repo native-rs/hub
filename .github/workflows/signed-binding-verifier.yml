@@ -2,6 +2,7 @@ name: Signed binding verifier
 on:
   pull_request:
     paths:
+      - '.gitattributes'
       - 'crates/native-binding-release/**'
       - '.github/workflows/signed-binding-verifier.yml'
       - 'docs/signed-release-binding.md'

@@ -1,0 +1,4 @@
+# Public attestation/test proof files are immutable byte sequences, not prose.
+# Preserve their exact GitHub SHA/signature on Windows and every other checkout.
+crates/native-binding-release/tests/fixtures/*.json -text
+crates/native-binding-release/tests/fixtures/**/*.json -text
