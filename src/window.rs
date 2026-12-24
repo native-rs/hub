@@ -77,6 +77,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::spawn(move || {
                 let mut previous = None;
                 let mut binding_feedback: Option<(&'static str, std::time::Instant)> = None;
+                let mut pending_binding = crate::signed_binding::Pending::default();
+                let mut latest_binding_id: Option<String> = None;
                 let mut active: Option<(String, std::process::Child)> = None;
                 let mut removing: Option<crate::removal::Removal> = None;
                 let prefs_path =
@@ -120,7 +122,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 loop {
                     let delay = if core.has_keys() {
                         Duration::from_millis(65)
-                    } else if online.busy() {
+                    } else if online.busy() || pending_binding.busy() {
                         Duration::from_millis(120)
                     } else if active.is_some() {
                         Duration::from_millis(450)
@@ -131,6 +133,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let event = events.recv_timeout(delay);
                     if matches!(&event, Ok(cmd) if !matches!(cmd, Command::Refresh)) {
                         binding_feedback = None;
+                        latest_binding_id = None;
                     }
                     let mut refresh = match event {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -217,6 +220,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         if id == ID {
                                             crate::tray::quit(target as isize);
                                         }
+                                        pending_binding.cancel(&id);
                                         active = Some((id, child));
                                     }
                                     Err(msg) => status = msg,
@@ -272,6 +276,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                         status = "Сначала закрой приложение, в том числе в трее"
                                     }
                                     Some(Ok((child, removal))) => {
+                                        pending_binding.cancel(&id);
                                         active = Some((id, child));
                                         removing = Some(removal);
                                         status = "";
@@ -286,8 +291,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Ok(Command::Refresh) => true,
                         Ok(Command::Link { id, enabled }) if crate::runtime_binding::owner(&id).is_some() => {
-                            status = crate::runtime_binding::set(&catalog, &id, enabled)
-                                .unwrap_or("Не удалось сохранить состояние связи.");
+                            latest_binding_id = Some(id.clone());
+                            status = if crate::runtime_binding::blocks_live_during_install(&id, active.as_ref().map(|(id,_)| id.as_str())) {
+                                pending_binding.cancel(&id);
+                                "Сначала заверши установку или удаление этого приложения."
+                            } else {
+                                crate::runtime_binding::set(&catalog, &id, enabled, &mut pending_binding)
+                                    .unwrap_or("Не удалось сохранить состояние связи.")
+                            };
                             binding_feedback = Some((status, std::time::Instant::now()));
                             true
                         }
@@ -346,6 +357,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
+                    while let Some((request, result)) = pending_binding.poll() {
+                        if crate::runtime_binding::blocks_live_during_install(&request.id, active.as_ref().map(|(id,_)|id.as_str())) {
+                            // Never send a binding request during that component's
+                            // install/uninstall. A later explicit click can retry.
+                            continue;
+                        }
+                        if let Some(feedback) = crate::runtime_binding::finish_pending(&catalog, &request, result) {
+                            refresh = true;
+                            if status.is_empty() && latest_binding_id.as_deref() == Some(request.id.as_str()) {
+                                status = feedback;
+                                binding_feedback = Some((feedback, std::time::Instant::now()));
+                            }
+                        }
+                    }
                     if online.poll(&catalog) {
                         refresh = true
                     }
@@ -354,6 +379,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             refresh = true;
                         }
                         if let Some(started) = online.step(&catalog) {
+                            pending_binding.cancel(&started.0);
                             active = Some(started);
                         }
                         if let Some((done, total)) = online.outcome() {

@@ -16,6 +16,7 @@ native-contracts = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f28
 native-bridge = {git="https://github.com/native-rs/bridge",rev="80cc2c43728a94cc52830760ac437de21b75ff17"}
 serde = {version="1",features=["derive"]}
 serde_json = "1"
+native-binding-release = {path="crates/native-binding-release"}
 
 [target.'cfg(windows)'.dependencies]
 native-ui = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147",features=["gpui"]}

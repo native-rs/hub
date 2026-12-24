@@ -15,9 +15,9 @@ const MANIFEST: &str = "native.binding-release.v1.json";
 const BUNDLE: &str = "native.binding-release.v1.sigstore.json";
 const SCHEMA: &str = "native.binding-release.v1";
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
-const MAX_MANIFEST: usize = 32 * 1024;
-const MAX_BUNDLE: usize = 128 * 1024;
-const MAX_METADATA: usize = 2 * 1024 * 1024;
+pub const MAX_MANIFEST: usize = 32 * 1024;
+pub const MAX_BUNDLE: usize = 128 * 1024;
+pub const MAX_METADATA: usize = 2 * 1024 * 1024;
 const MAX_PACKAGE: u64 = 96 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,6 +82,13 @@ struct SignerPin {
 
 // No placeholder key, broad owner authorization or caller-provided signer.
 const APPROVED_SIGNER: Option<SignerPin> = None;
+
+/// The pipeline has not yet been provisioned and reviewed for release signing.
+/// This deliberate gate prevents even a speculative remote owner lookup in the
+/// current staged Hub. Authority must be configured by a reviewed source change.
+pub fn provisioned() -> bool {
+    APPROVED_SIGNER.is_some()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {

@@ -235,7 +235,7 @@ fn select(t: &Target, source: impl Read) -> Result<Option<Offer>> {
     Ok(best)
 }
 
-fn allowed_redirect(s: &str) -> bool {
+pub(crate) fn allowed_redirect(s: &str) -> bool {
     let Ok(uri) = s.parse::<ureq::http::Uri>() else {
         return false;
     };
