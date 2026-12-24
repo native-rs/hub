@@ -1,0 +1,53 @@
+{
+  "0.1.1": {
+    "tag": "light-v0.3.6",
+    "peek": {
+      "setupSha": "d35b6a3d3c2e26ce9936fdea87e94523013382f8639ede0bf2bcf4f78682156a",
+      "peSha": "1242a78a9ffff91a0fde6292ad88567f18b58164808ddc8c69ed0cff37a80232"
+    },
+    "find": {
+      "setupSha": "833b4f47820666200fd21941345a73dc6b52eb10df1a4c87786018669967ba6a",
+      "peSha": "7c64be9b554f01cbb74429f28e89d42732cb93cc0c8003bee8955bb9a9e5b6e7"
+    },
+    "disk": {
+      "setupSha": "de3fa63f43f05ada82c4a110adc230e71adfffcb9c232efdd0c42732ce64bf38",
+      "peSha": "a03974698d36170403cbfd71acfaa83b4c69e2d5353e898fb1f4037db828d933"
+    }
+  },
+  "0.1.2": {
+    "tag": "light-v0.3.7",
+    "peek": {
+      "setupSha": "b54fca5b5ba1bf9a2646c91d7d4a56906e37a1d6669280a485377708c2d1b316",
+      "peSha": "64cdf1a02c19fbb32f74bb280bbe1d14de9c211c8f156259b67d93c26546dbcb",
+      "manifestSha": "155a8e2fcfb82e498003592ce980150505b97788c886ec01135c9495d93b294e"
+    },
+    "find": {
+      "setupSha": "13cdadf59c6dd019990254e9e7f9817e26c753a062292851bd18b2af72ca5b4b",
+      "peSha": "7268112b04f0cc4912069f06ce5ad3283255219cbc1a6c9ae6d587ed1be0f0f0",
+      "manifestSha": "53823b56f95dfeb74e67a7b8a46051389d53bd2de4c3f71a029d69632890b530"
+    },
+    "disk": {
+      "setupSha": "efcf8123a64029f65d3c8cc9f34d51d4f299f5a659422dedb729361b9bdd03ea",
+      "peSha": "6e0b2c169d3979892cf1c25ac6417adab7b2f39f1bfd6d809c47fe00f3602600",
+      "manifestSha": "5dc48702d3747fb785e67dd4319b2c3d789a6c56deb45c9cbba440d359e2a78f"
+    }
+  },
+  "0.1.3": {
+    "tag": "light-v0.3.8",
+    "peek": {
+      "setupSha": "3f0df10627c54c9c3f80deb0eeda25b1031005ffffbc1089a537a4c6beb5e5fc",
+      "peSha": "5780137cbacd9ecd072d975441e86a4b2bc0aca525a1a95d52595526e4b2a72a",
+      "manifestSha": "964708a403b4ea31f49e46403b16d4a76c02321e348c7675a13eb9d72d22803b"
+    },
+    "find": {
+      "setupSha": "4b5e666c03966def3414679dcee3bfa09690f29377b17d7c629d489d645c0a8d",
+      "peSha": "936e2a0b240f80957fc0de606e11efc1592d32fba189ba35515fee4a70300a4f",
+      "manifestSha": "0f6362d4abdb40c1ae2654f2303f418f1dfed137c3d80a728b58ceea0879de04"
+    },
+    "disk": {
+      "setupSha": "0699f8040656d3ae9471ab54155f726d8a2c8402f35ea80870c7c76955ebdc82",
+      "peSha": "530bb08f4f30cf95cecc60ce1d699452db3d11161da9e619829c85ac38325a5a",
+      "manifestSha": "727e627e9faa3002020d75caf2c4ef0d78dbca9df5b92b9ce9cc527cfebeef62"
+    }
+  }
+}

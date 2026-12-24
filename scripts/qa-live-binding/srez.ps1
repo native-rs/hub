@@ -2,8 +2,9 @@
 param(
     [Parameter(Mandatory)][string]$Candidate,
     [Parameter(Mandatory)][string]$HubSetupFile,
-    [ValidateSet('v0.1.25','v0.1.26')][string]$ReviewedTag='v0.1.25',
-    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner
+    [ValidateSet('v0.1.25','v0.1.26','v0.1.27','v0.1.30')][string]$ReviewedTag='v0.1.25',
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner,
+    [string]$SignedManifest
 )
 $ErrorActionPreference='Stop'
 if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable Windows fixture only'}
@@ -121,7 +122,14 @@ $app=$null
 $out=(New-Item -ItemType Directory -Force candidate-hub-srez-evidence).FullName
 try {
     Exec $new '/silent'
+    $signed=[bool]$SignedManifest
     $proof=@((Get-Content assets/runtime-binding.v1.json -Raw|ConvertFrom-Json).rows|Where-Object {$_.component -ceq 'native.srez' -and $_.tag -ceq $ReviewedTag})
+    if($signed){
+        if($proof.Count){throw 'Signed-path fixture must NOT be authorized by the static runtime table'}
+        $m=Get-Content -Raw -LiteralPath $SignedManifest|ConvertFrom-Json
+        if($m.schema -cne 'native.binding-release.v1' -or $m.proof.component -cne 'native.srez' -or $m.proof.tag -cne $ReviewedTag){throw 'Wrong test manifest'}
+        $proof=@($m.proof)
+    }
     $arpKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Srez.Preview_is1'
     if($proof.Count -ne 1 -or (Get-ItemProperty $arpKey).DisplayVersion -cne $ReviewedTag.Substring(1) -or
        (Get-Item $exe).Length -ne $proof[0].exe_bytes -or (Get-FileHash $exe -Algorithm SHA256).Hash -ine $proof[0].exe_sha256){throw 'Wrong installed Srez provider'}
@@ -134,40 +142,40 @@ try {
     '{"automatic":false,"alphabetical":false,"list":true,"theme":"light"}' | Set-Content -LiteralPath $prefs -Encoding utf8NoBOM
     $hub=Open-InstalledHubLink $hubExe $out
     Start-Sleep -Milliseconds 4500
-    if($ReviewedTag -ceq 'v0.1.26'){
+    if($ReviewedTag -cin @('v0.1.26','v0.1.27') -or $signed){
         # A local ownership-record mismatch is not authority for an ACK.
         $pub=(Get-ItemProperty $arpKey).Publisher
         try {
             Set-ItemProperty -LiteralPath $arpKey -Name Publisher -Value 'QA mismatch'
-            Invoke-HubLinkMenu $hub 'native.srez' $false '05-rejected-owner-mismatch'
+            Invoke-HubLinkMenu $hub 'native.srez' $false '05-rejected-owner-mismatch' -WaitSigned:$signed
             if(Get-Process Srez -ErrorAction SilentlyContinue){throw 'Mismatch unexpectedly started a provider'}
         } finally { Set-ItemProperty -LiteralPath $arpKey -Name Publisher -Value $pub }
-        Invoke-HubLinkMenu $hub 'native.srez' $true '06-restored-registration'
+        Invoke-HubLinkMenu $hub 'native.srez' $true '06-restored-registration' -WaitSigned:$signed
     }
     $lock=[IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
     try{
-      Invoke-HubLinkMenu $hub 'native.srez' $false '00-closed-owner-locked'
+      Invoke-HubLinkMenu $hub 'native.srez' $false '00-closed-owner-locked' -WaitSigned:$signed
       if (Get-Process Srez -ErrorAction SilentlyContinue) {throw 'Hub launched a blocked owner'}
     }finally{$lock.Dispose()}
-    Invoke-HubLinkMenu $hub 'native.srez' $true '00-restored-on-closed'
-    Invoke-HubLinkMenu $hub 'native.srez' $false '01-off-with-no-process'
+    Invoke-HubLinkMenu $hub 'native.srez' $true '00-restored-on-closed' -WaitSigned:$signed
+    Invoke-HubLinkMenu $hub 'native.srez' $false '01-off-with-no-process' -WaitSigned:$signed
     if (Get-Process Srez -ErrorAction SilentlyContinue) {throw 'Hub launched a stopped Srez'}
     $form.Show()
     [Windows.Forms.Application]::DoEvents()
     Settings
     if(Choice){throw 'Fresh Srez consent unexpectedly on'}
     $ownerPid=$App.Id
-    Invoke-HubLinkMenu $hub 'native.srez' $true '02-on-with-no-consent'
+    Invoke-HubLinkMenu $hub 'native.srez' $true '02-on-with-no-consent' -WaitSigned:$signed
     if(Choice){throw 'Hub granted local consent'}
     Settings
     Ensure-Choice $true
     $saved=(Get-FileHash $conf -Algorithm SHA256).Hash
-    Invoke-HubLinkMenu $hub 'native.srez' $false '03-off-releases-live'
+    Invoke-HubLinkMenu $hub 'native.srez' $false '03-off-releases-live' -WaitSigned:$signed
     if((Get-FileHash $conf -Algorithm SHA256).Hash -ne $saved){throw 'Hub changed local consent'}
     if ($App.HasExited -or $App.Id -ne $ownerPid) {throw 'Hub restarted Srez rather than live reconciliation'}
     Settings
     Check-Fallback
-    Invoke-HubLinkMenu $hub 'native.srez' $true '04-on-reacquires-live'
+    Invoke-HubLinkMenu $hub 'native.srez' $true '04-on-reacquires-live' -WaitSigned:$signed
     if(!(Choice)){throw 'Hub changed affirmative consent'}
     if ($App.HasExited -or $App.Id -ne $ownerPid) {throw 'Hub restarted Srez rather than live reconciliation'}
     Settings

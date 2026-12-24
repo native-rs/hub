@@ -202,6 +202,18 @@ pub(crate) fn sdk_cleanup_receipt(
     None
 }
 
+/// Candidate selector only. Never authorizes IPC or verifies ownership.
+pub(crate) fn binding_candidate_version(app: &Installation) -> Option<String> {
+    let key = match app.id.as_str() {
+        "native.clip" => "native.Clip.Preview",
+        "native.srez" => "native.Srez.Preview",
+        _ => return None,
+    };
+    let version = installed_version(&app.executable, key)?;
+    crate::packages::number(&version)?;
+    Some(version)
+}
+
 /// Match only the approved official SDK installation, not merely its semver or catalog label.
 /// Ok(None) means an older or independently packaged app, not a confirmed key state.
 pub(crate) fn checked_binding_owner(

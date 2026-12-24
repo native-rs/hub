@@ -1,0 +1,14 @@
+{
+  "0.3.77": {
+    "setupSha": "b0bd72213028fad84d33053f1251c8caaa9619520529937c3760663068dc9195",
+    "peSha": "40381d26b0efd61bb020bf2824ff985c1aa98de0af5d1673acd4f91cad0db667",
+    "peSize": 74398720,
+    "setupSize": 36571143
+  },
+  "0.3.78": {
+    "setupSha": "a79ec1761f24dcf6ffd45fe1cec8443ea3f485e6cba9e86267785ab2ecd76a60",
+    "peSha": "e9cbafb88bc426e60f8d8fea9ac565380ebe720589fd9bc222f8bcfa79b0bd0c",
+    "peSize": 74281472,
+    "setupSize": 36664698
+  }
+}

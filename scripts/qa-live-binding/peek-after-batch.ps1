@@ -1,12 +1,20 @@
 # Only used by the guarded disposable Windows batch fixture. No Windows associations,
 # shell-session registration or downloaded scripts. Path itself is the fixed official .75.
-function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence) {
+function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence,[string]$AlreadyVerifiedPath) {
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-    $name='Path-Rebuilt-Preview-Setup-0.3.75.exe'
-    Setup $name 'cb0da5a6bae1975ab33027473b79d458fcc62f6b949147094796307c125429a3' "https://github.com/native-rs/path/releases/download/v0.3.75/$name"
+    if($AlreadyVerifiedPath){
+        # The enclosing physical Hub batch independently verified the exact installed .78 payload.
+        $pathExe=$AlreadyVerifiedPath;$expectedVersion='0.3.78'
+    }else{
+        $name='Path-Rebuilt-Preview-Setup-0.3.75.exe'
+        Setup $name 'cb0da5a6bae1975ab33027473b79d458fcc62f6b949147094796307c125429a3' "https://github.com/native-rs/path/releases/download/v0.3.75/$name"
+        $expectedVersion='0.3.75';$pathExe=$null
+    }
     $k=Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Path.Rebuilt.Preview_is1'
-    $pathExe=Join-Path $k.InstallLocation 'current\Path.exe'
-    if($k.DisplayVersion -cne '0.3.75' -or (Get-Item $pathExe).VersionInfo.ProductVersion -cne '0.3.75'){throw 'Not the pinned official Path'}
+    $actual=[IO.Path]::GetFullPath((Join-Path $k.InstallLocation 'current/Path.exe'))
+    if($pathExe -and $pathExe -ine $actual){throw 'Full Path install root changed before route test'}
+    $pathExe=$actual
+    if($k.DisplayVersion -cne $expectedVersion -or (Get-Item $pathExe).VersionInfo.ProductVersion -cne $expectedVersion){throw 'Not the exact verified full Path'}
     $keys=New-Object -ComObject WScript.Shell
     foreach($mode in 'disabled','enabled'){
         if ($mode -eq 'enabled') {
@@ -24,7 +32,7 @@ function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence) {
         'language = "en"','theme = "light"','auto_update = false','catch_explorer_windows = false','run_in_background = false','dock_enabled = false','directlook_enabled = false','name_index = false','quick_setup_closed = true' | Set-Content (Join-Path $profile 'settings.toml') -Encoding utf8NoBOM
         $p=Start-Process $pathExe -ArgumentList ('"--select='+ $File +'"') -Environment @{PATH_CONFIG_DIR=$profile;RUSTYFILES_CONFIG_DIR=$profile;RUSTYFILES_MULTI_INSTANCE='1';RUSTYFILES_NO_INDEX='1'} -PassThru
         try {
-            Wait-ForHubUi {$p.Refresh(); $p.MainWindowHandle -ne 0 -and $p.Responding} 'Published Path window did not appear' 35000
+            Wait-ForHubUi {$p.Refresh(); $p.MainWindowHandle -ne [IntPtr]::Zero -and $p.Responding} 'Published Path window did not appear' 35000
             $h=$p.MainWindowHandle
             Start-Sleep -Milliseconds 650
             [void]$keys.AppActivate($p.Id);[void][NativeHubLinkQa]::SetForegroundWindow($h)
@@ -36,21 +44,27 @@ function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence) {
             $group=[System.Windows.Automation.PropertyCondition]::new($a::NameProperty,'File preview')
             $until=[DateTime]::UtcNow.AddSeconds(25);$ok=$false
             do {
-                $providers=@(Get-Process Peek -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $PeekExe -and $_.SessionId -eq $p.SessionId -and $_.MainWindowHandle -and $_.Responding})
+                $providers=@(Get-Process Peek -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $PeekExe -and $_.SessionId -eq $p.SessionId})
                 if($mode -eq 'disabled'){
                     if($providers.Count){throw 'Disabled provider unexpectedly opened'}
                     $root=$a::FromHandle($h)
                     $local=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$group)|Where-Object {$_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Group -and !$_.Current.IsOffscreen})
                     $ok=$local.Count -gt 0
+                } elseif ($providers.Count -gt 1) {
+                    throw 'More than one installed Peek process for this session'
                 } elseif ($providers.Count -eq 1) {
-                    # GPUI can own a transient top-level HWND before its real Peek window
-                    # opens. A nonzero Process.MainWindowHandle alone is not readiness.
-                    $provider=$providers[0]
-                    $top=$a::FromHandle($provider.MainWindowHandle)
-                    $ok=$top.Current.ProcessId -eq $provider.Id -and
-                        $top.Current.Name -ceq 'Peek' -and !$top.Current.IsOffscreen -and
-                        $top.Current.BoundingRectangle.Width -ge 600 -and
-                        $top.Current.BoundingRectangle.Height -ge 300
+                    # The exact process starts before Windows creates its visible HWND.
+                    # IntPtr.Zero is truthy in pwsh; do not pass it to UI Automation.
+                    $provider=$providers[0];$provider.Refresh();$candidate=$provider.MainWindowHandle
+                    if($candidate -ne [IntPtr]::Zero -and $provider.Responding){
+                        try {
+                            $top=$a::FromHandle($candidate)
+                            $ok=$top.Current.ProcessId -eq $provider.Id -and
+                                $top.Current.Name -ceq 'Peek' -and !$top.Current.IsOffscreen -and
+                                $top.Current.BoundingRectangle.Width -ge 600 -and
+                                $top.Current.BoundingRectangle.Height -ge 300
+                        } catch [System.Windows.Automation.ElementNotAvailableException] { $ok=$false }
+                    }
                 }
                 if(!$ok){Start-Sleep -Milliseconds 180}
             } until($ok -or [DateTime]::UtcNow -gt $until)
@@ -61,6 +75,7 @@ function Test-PeekAfterBatch($Hub,$HubExe,$PeekExe,$File,$Flag,$Evidence) {
             if ($mode -eq 'enabled') {
                 $provider=$providers[0]
                 $provider.Refresh(); $ph=$provider.MainWindowHandle
+                if($ph -eq [IntPtr]::Zero){throw 'Verified Peek window disappeared before close'}
                 $win=$a::FromHandle($ph)
                 if($provider.Path -ine $PeekExe -or $provider.SessionId -ne $p.SessionId -or
                    $win.Current.ProcessId -ne $provider.Id -or $win.Current.Name -cne 'Peek' -or

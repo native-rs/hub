@@ -1,0 +1,16 @@
+[
+  {
+    "tag": "v0.9.8",
+    "asset_id": 905484367,
+    "asset_bytes": 6322767,
+    "asset_sha256": "78d8b1f68431a9184ff02235c4c9de33764d74cd6301634f577f5ef7fc23b810"
+  },
+  {
+    "tag": "v0.9.9",
+    "asset_id": 920295247,
+    "asset_bytes": 6513028,
+    "asset_sha256": "e647eeda0889e64f675ffea333acb5f3df40c8d17901d8b66e041e6233e90be4",
+    "exe_bytes": 17758720,
+    "exe_sha256": "0c2ac9b266876366c3b7fbefe16102625ce4705a8486ad605ac3acfc92bb423a"
+  }
+]

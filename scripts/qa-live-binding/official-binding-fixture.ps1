@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('clip','srez','clip-old','srez-old')][string]$Provider,
+param([Parameter(Mandatory)][ValidateSet('clip','srez','clip-old','srez-old','clip-inno','clip-signed','srez-signed')][string]$Provider,
       [Parameter(Mandatory)][string]$HubSetup,
       [ValidatePattern('^v\d+\.\d+\.\d+$')][string]$ReviewedTag,
       [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$HubBinarySha)
@@ -7,9 +7,24 @@ if(!$IsWindows -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_
 $setup=(Resolve-Path -LiteralPath $HubSetup).Path
 $table=Get-Content assets/runtime-binding.v1.json -Raw | ConvertFrom-Json
 $tool=$Provider.Split('-')[0]
+if($Provider.EndsWith('-signed')){
+    if(!$ReviewedTag){throw 'Explicit reviewed public signed tag required'}
+    . "$PSScriptRoot/signed-public-fixture.ps1"
+    $f=Get-VerifiedSignedFixture $tool $ReviewedTag
+    if($tool -ceq 'clip'){
+        & "$PSScriptRoot/clip.ps1" -ProviderSetupFile $f.setup -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha -SignedManifest $f.manifest
+    }else{
+        & "$PSScriptRoot/srez.ps1" -Candidate $f.setup -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha -SignedManifest $f.manifest
+    }
+    return
+}
 # Historical public versions stay fixed as real regressions, independent of row order.
 $baselineTag=if($tool -ceq 'clip'){'v0.9.8'}else{'v0.1.25'}
 if(!$ReviewedTag){ $ReviewedTag=$baselineTag }
+if($Provider -ceq 'clip-inno'){
+    & "$PSScriptRoot/public-clip-inno.ps1" -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha
+    return
+}
 if($Provider.EndsWith('-old') -and $ReviewedTag -cne $baselineTag){throw 'Historical fixture identity is fixed'}
 $binding=@($table.rows|Where-Object { $_.component -ceq "native.$tool" -and $_.tag -ceq $ReviewedTag })
 if($binding.Count -ne 1){throw 'Expected exactly one reviewed owner and version'}
@@ -38,8 +53,8 @@ $file=Join-Path $env:RUNNER_TEMP $pkg
 Invoke-WebRequest -Uri "https://github.com/$($p.repo)/releases/download/$tag/$pkg" -OutFile $file -TimeoutSec 120 -MaximumRetryCount 2
 if(($exactSize -gt 0 -and (Get-Item -LiteralPath $file).Length -ne $exactSize) -or (Get-FileHash -LiteralPath $file).Hash -ine $pin){throw 'Official installer bytes did not match'}
 if(!$Provider.EndsWith('-old')){
-  if($tool -eq 'clip') { & "$PSScriptRoot/clip.ps1" -ProviderSetupFile $file -HubSetupFile $setup -ExpectedHubInner $HubBinarySha }
-  else { & "$PSScriptRoot/srez.ps1" -Candidate $file -HubSetupFile $setup -ExpectedHubInner $HubBinarySha }
+  if($tool -eq 'clip') { & "$PSScriptRoot/clip.ps1" -ProviderSetupFile $file -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha }
+  else { & "$PSScriptRoot/srez.ps1" -Candidate $file -HubSetupFile $setup -ReviewedTag $ReviewedTag -ExpectedHubInner $HubBinarySha }
   return
 }
 
@@ -65,8 +80,8 @@ $out=(New-Item -ItemType Directory -Force "candidate-hub-$Provider-evidence").Fu
 $hub=Open-InstalledHubLink $hubExe $out
 try{
     Start-Sleep -Milliseconds 4500
-    Invoke-HubLinkMenu $hub $p.component $false '01-older-routing-off'
-    Invoke-HubLinkMenu $hub $p.component $true '02-older-routing-on'
+    Invoke-HubLinkMenu $hub $p.component $false '01-older-routing-off' -WaitSigned
+    Invoke-HubLinkMenu $hub $p.component $true '02-older-routing-on' -WaitSigned
     if((Get-FileHash $app).Hash -ne $before -or (Get-Process ([IO.Path]::GetFileNameWithoutExtension($p.exe)) -ErrorAction SilentlyContinue)){
         throw 'Routing unnecessarily updated or started an unsupported owner'
     }

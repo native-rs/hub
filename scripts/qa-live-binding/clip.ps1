@@ -1,5 +1,5 @@
 # Verify actual Hub card integration against the exact Windows Clip payload.
-param([Parameter(Mandatory)][string]$ProviderSetupFile,[Parameter(Mandatory)][string]$HubSetupFile,[Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner)
+param([Parameter(Mandatory)][string]$ProviderSetupFile,[Parameter(Mandatory)][string]$HubSetupFile,[ValidatePattern('^v\d+\.\d+\.\d+$')][string]$ReviewedTag='v0.9.8',[Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$ExpectedHubInner,[string]$SignedManifest)
 $ErrorActionPreference='Stop'
 if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -cne 'native-rs/hub' -or $env:GITHUB_ACTIONS -cne 'true'){throw 'Disposable Windows fixture only'}
 Add-Type -AssemblyName System.Windows.Forms
@@ -75,6 +75,8 @@ public static class ClipConsentQa {
         double scale=GetDpiForWindow(hwnd)/96.0; if(scale==0) throw new Win32Exception();
         var pt=new Point{x=rect.r-(int)Math.Round(scale*xFromRight),y=(int)Math.Round(scale*y)};
         if(!ClientToScreen(hwnd,ref pt) || !SetCursorPos(pt.x,pt.y)) throw new Win32Exception();
+        // Match the shipped Clip fixture: let the pointer enter the client before pressing.
+        System.Threading.Thread.Sleep(120);
         Emit(new Input[]{new Input{kind=0,device=new Device{mouse=new Mouse{flags=2}}},new Input{kind=0,device=new Device{mouse=new Mouse{flags=4}}}});
     }
 }
@@ -105,9 +107,18 @@ $hubSetup=(Resolve-Path $HubSetupFile).Path
 $clipSetup=(Resolve-Path $ProviderSetupFile).Path
 $out=(New-Item -ItemType Directory -Force candidate-hub-clip-evidence).FullName
 if (Test-Path (Join-Path $env:LOCALAPPDATA 'native')) {throw 'Expected clean hosted fixture'}
-if ((Get-FileHash $clipSetup -Algorithm SHA256).Hash -ine '278f65fef4d8cad35528f3f36bb880b2e1aa5dec1d237813582628ebaefef40a') { throw 'Wrong Clip artifact' }
+# Only a unique release already present in the compiled review table is eligible.
+$signed=[bool]$SignedManifest
+$proof=@((Get-Content assets/runtime-binding.v1.json -Raw|ConvertFrom-Json).rows|Where-Object {$_.component -ceq 'native.clip' -and $_.tag -ceq $ReviewedTag})
+if($signed){
+    if($proof.Count){throw 'Signed-path fixture must NOT be authorized by the static runtime table'}
+    $m=Get-Content -Raw -LiteralPath $SignedManifest|ConvertFrom-Json
+    if($m.schema -cne 'native.binding-release.v1' -or $m.proof.component -cne 'native.clip' -or $m.proof.tag -cne $ReviewedTag){throw 'Wrong test manifest'}
+    $proof=@($m.proof)
+}
+if ($proof.Count -ne 1 -or (Get-Item $clipSetup).Length -ne $proof[0].asset_bytes -or (Get-FileHash $clipSetup -Algorithm SHA256).Hash -ine $proof[0].asset_sha256) { throw 'Wrong Clip artifact' }
 Run-Setup $clipSetup @('/silent')
-if ((Get-FileHash $exe -Algorithm SHA256).Hash -ine '8ab600d2445fc30b51e7e5814540517382b6c041420f3c7684b379cf338cb0fd') {throw 'Wrong installed Clip'}
+if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Clip.Preview_is1').DisplayVersion -cne $ReviewedTag.Substring(1) -or (Get-Item $exe).Length -ne $proof[0].exe_bytes -or (Get-FileHash $exe -Algorithm SHA256).Hash -ine $proof[0].exe_sha256) {throw 'Wrong installed Clip'}
 Run-Setup $hubSetup @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
 $arp='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Hub_is1'
 $hubExe=Join-Path (Get-ItemProperty $arp).InstallLocation 'Hub.exe'
@@ -154,6 +165,16 @@ function Close-Panel {
     if(Is-ClipForeground){[ClipConsentQa]::Chord(0x1B,@())}
     Await { !(Is-ClipForeground) } 'Escape did not close the panel'
 }
+function Save-ClipSettingsFrame([IntPtr]$Hwnd,[string]$Label) {
+    # This script runs only on a fresh isolated hosted Windows desktop.
+    $bounds=[Windows.Forms.Screen]::FromHandle($Hwnd).Bounds
+    $bmp=[Drawing.Bitmap]::new($bounds.Width,$bounds.Height)
+    $paint=[Drawing.Graphics]::FromImage($bmp)
+    try {
+        $paint.CopyFromScreen($bounds.Left,$bounds.Top,0,0,$bmp.Size)
+        $bmp.Save((Join-Path $out "$Label.png"),[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $paint.Dispose(); $bmp.Dispose() }
+}
 function Toggle-Setting([bool]$Enabled,[switch]$LegacyFormat,[switch]$AlreadyInSettings) {
     # These use the actual More menu, Preferences, and GPUI toggle switch at current DPI.
     $hwnd=[ClipConsentQa]::GetForegroundWindow()
@@ -163,13 +184,25 @@ function Toggle-Setting([bool]$Enabled,[switch]$LegacyFormat,[switch]$AlreadyInS
         Start-Sleep -Milliseconds 250
         [ClipConsentQa]::Chord(0x23,@()) # End selects Preferences in the actual menu
         [ClipConsentQa]::Chord(0x0D,@())
-        Start-Sleep -Milliseconds 250
+        Start-Sleep -Milliseconds 500
     }
-    [ClipConsentQa]::Click($hwnd,35,69)
+    Save-ClipSettingsFrame $hwnd "settings-before-$Enabled"
+    if ([ClipConsentQa]::GetForegroundWindow() -ne $hwnd) {throw 'Preferences changed foreground before clicking'}
+    # Use the exact released first row, not the old position inside the new
+    # section heading. Never write the consent marker to make this pass.
+    switch -CaseSensitive ($ReviewedTag) {
+        'v0.9.8' { [ClipConsentQa]::Click($hwnd,35,69) }
+        'v0.9.9' { [ClipConsentQa]::Click($hwnd,36,93) }
+        'v0.9.10' { [ClipConsentQa]::Click($hwnd,36,93) }
+        'v0.9.12' { [ClipConsentQa]::Click($hwnd,36,93) }
+        default { throw "No reviewed preferences layout for $ReviewedTag" }
+    }
     if($LegacyFormat){
         Await { (Test-Path -LiteralPath $legacy -PathType Leaf) -eq (!$Enabled) } "Legacy Settings did not save off=$(!$Enabled)"
     }else{
-        Await { (Test-Path -LiteralPath $choice -PathType Container) -eq $Enabled } "Settings did not persist opt-in=$Enabled"
+        try {
+            Await { (Test-Path -LiteralPath $choice -PathType Container) -eq $Enabled } "Settings did not persist opt-in=$Enabled"
+        } catch { Save-ClipSettingsFrame $hwnd "settings-failed-$Enabled"; throw }
     }
 }
 
@@ -177,19 +210,30 @@ try {
     [ClipConsentQa]::Begin()
     $hub=Open-InstalledHubLink $hubExe $out
     Start-Sleep -Milliseconds 4500
+    if($ReviewedTag -ceq 'v0.9.9' -or $signed){
+        # A foreign publisher on this disposable fixture must never get a live ACK.
+        $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Clip.Preview_is1'
+        $pub=(Get-ItemProperty -LiteralPath $key).Publisher
+        try{
+            Set-ItemProperty -LiteralPath $key -Name Publisher -Value 'QA mismatch'
+            Invoke-HubLinkMenu $hub 'native.clip' $false '05-rejected-owner-mismatch' -WaitSigned:$signed
+            if(Get-Process Buffer -ErrorAction SilentlyContinue){throw 'Mismatch unexpectedly started a provider'}
+        }finally{Set-ItemProperty -LiteralPath $key -Name Publisher -Value $pub}
+        Invoke-HubLinkMenu $hub 'native.clip' $true '06-restored-registration' -WaitSigned:$signed
+    }
     $lock=[IO.File]::Open($exe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
     try{
-      Invoke-HubLinkMenu $hub 'native.clip' $false '00-closed-owner-locked'
+      Invoke-HubLinkMenu $hub 'native.clip' $false '00-closed-owner-locked' -WaitSigned:$signed
       if (Get-Process Buffer -ErrorAction SilentlyContinue) {throw 'Hub launched a blocked owner'}
     }finally{$lock.Dispose()}
-    Invoke-HubLinkMenu $hub 'native.clip' $true '00-restored-on-closed'
-    Invoke-HubLinkMenu $hub 'native.clip' $false '01-off-with-no-process'
+    Invoke-HubLinkMenu $hub 'native.clip' $true '00-restored-on-closed' -WaitSigned:$signed
+    Invoke-HubLinkMenu $hub 'native.clip' $false '01-off-with-no-process' -WaitSigned:$signed
     if (Get-Process Buffer -ErrorAction SilentlyContinue) { throw 'Hub launched Clip while deferring a request for a non-running owner' }
 
     Open-Standalone
     $ownerPid=$App.Id
     Probe-Key @(0x5B) $false $true 'cold off before any Bridge participant runs'
-    Invoke-HubLinkMenu $hub 'native.clip' $true '02-on-with-no-consent'
+    Invoke-HubLinkMenu $hub 'native.clip' $true '02-on-with-no-consent' -WaitSigned:$signed
     if (Test-Path -LiteralPath $choice) {throw 'Hub granted local consent'}
     Probe-Key @(0x5B) $false $true 'Hub enable without consent retains stock Windows chord'
     Probe-Key @(0x11,0x12) $true $true 'standalone receives alternate Ctrl+Alt+V'
@@ -199,7 +243,7 @@ try {
     Probe-Key @(0x5B) $true $false 'explicit local consent alone takes Win+V'
     Close-Panel
 
-    Invoke-HubLinkMenu $hub 'native.clip' $false '03-off-releases-live'
+    Invoke-HubLinkMenu $hub 'native.clip' $false '03-off-releases-live' -WaitSigned:$signed
     # No read-ack, reconcile or direct IPC outside the real app.
     Probe-Key @(0x5B) $false $true 'real Hub OFF releases an already-owned Win+V in the same process'
     Probe-Key @(0x11) $false $true 'Ctrl+V is unaffected by integration'
@@ -208,7 +252,7 @@ try {
     if ((Get-Item -LiteralPath $choice).CreationTimeUtc -ne $consent) {throw 'Hub changed saved opt-in'}
     if ($App.HasExited -or $App.Id -ne $ownerPid) {throw 'Hub restarted Clip instead of live reconcile'}
 
-    Invoke-HubLinkMenu $hub 'native.clip' $true '04-on-reacquires-live'
+    Invoke-HubLinkMenu $hub 'native.clip' $true '04-on-reacquires-live' -WaitSigned:$signed
     Probe-Key @(0x5B) $true $false 'real Hub ON reacquires Win+V using pre-existing local consent'
     Toggle-Setting $false
     Close-Panel

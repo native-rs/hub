@@ -70,7 +70,7 @@ function Open-InstalledHubLink([string]$ExpectedExe,[string]$Out) {
     $null=Get-HubOrigin $handle
     return $handle
 }
-function Invoke-HubLinkMenu($Hub,[ValidateSet('native.clip','native.srez','native.peek')][string]$Id,[bool]$Enable,[string]$Label) {
+function Invoke-HubLinkMenu($Hub,[ValidateSet('native.clip','native.srez','native.peek','native.flow')][string]$Id,[bool]$Enable,[string]$Label,[switch]$WaitSigned) {
     $flag=Join-Path $env:LOCALAPPDATA "native/components/$Id.off"
     if ((Test-Path -LiteralPath $flag -PathType Leaf) -ne $Enable) { throw 'Fixture requires an actual state transition' }
     Focus-HubLink $Hub
@@ -94,5 +94,18 @@ function Invoke-HubLinkMenu($Hub,[ValidateSet('native.clip','native.srez','nativ
     $Hub.Shell.SendKeys('{ENTER}')
     Wait-ForHubUi { (Test-Path -LiteralPath $flag -PathType Leaf) -eq (!$Enable) } "Hub menu did not turn integration on=$Enable"
     Start-Sleep -Milliseconds 600
-    Save-HubLinkFrame $Hub "$Label-status"
+    if(!$WaitSigned){
+        Save-HubLinkFrame $Hub "$Label-status"
+        return
+    }
+    # The real Hub signed-release lookup is asynchronous and bounded to 12s.
+    # Record the visible response from the same foreground Hub over that
+    # entire interval; don't open Clip/Srez or send a hotkey to force reconcile.
+    # The Linux OCR gate must see the actual final acknowledgement in these
+    # frames, and the fixture then independently probes physical behavior.
+    for($i=0;$i -lt 32;$i++){
+        if([NativeHubLinkQa]::GetForegroundWindow() -ne $Hub.Hwnd){throw 'Hub lost focus while waiting for signed response'}
+        Save-HubLinkFrame $Hub ("$Label-status-{0:D2}" -f $i)
+        Start-Sleep -Milliseconds 450
+    }
 }

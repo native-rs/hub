@@ -199,6 +199,8 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
 mod versions;
 #[cfg(any(windows, test))]
 mod runtime_binding;
+#[cfg(any(windows, test))]
+mod signed_binding;
 #[cfg(windows)]
 mod window;
 fn main() {

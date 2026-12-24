@@ -4,10 +4,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+# Only an obsolete head of the *same* PR may be cancelled. A main publication and its
+# post-public self-updates have their own run group and must always finish.
+concurrency:
+  group: hub-receipts-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: e25b0f91c788467cc7b41a5fff3859d825188f51
+  # Installer-only: SDK #48 adds the four original Hub NSIS identities to this destination; runtime SDK pin stays in Cargo.lock.
+  NATIVE_SETUP_REV: 4bb2c1512dc9b81a4a42f7130f63124577e41047
 jobs:
   desktop:
     outputs:
@@ -220,6 +226,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 18
     permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ["0.1.1", "0.1.2"]
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
@@ -230,18 +240,72 @@ jobs:
       - name: Real Hub F5 and batch; preserve disabled-link standalone mode
         shell: pwsh
         env:
+          BASELINE: ${{ matrix.baseline }}
           HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
         run: |
           $setup=@(Get-ChildItem candidate/Hub-Setup-*-x64.exe)
           if ($setup.Count -ne 1 -or $setup[0].Name -notmatch '^Hub-Setup-([0-9]+\.[0-9]+\.[0-9]+)-x64\.exe$') { throw 'Expected exact single standard candidate' }
           $version=$Matches[1]
-          & ./scripts/test-batch-receipt.ps1 -HubSetup $setup[0].FullName -HubBinarySha $env:HUB_BINARY -Tests (Get-Item verified-tests/hub-removal-tests.exe).FullName -HubVersion $version
+          & ./scripts/test-batch-receipt.ps1 -HubSetup $setup[0].FullName -HubBinarySha $env:HUB_BINARY -Tests (Get-Item verified-tests/hub-removal-tests.exe).FullName -HubVersion $version -Baseline $env:BASELINE -IncludeFullPath:($env:BASELINE -eq '0.1.2')
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: verified-batch-and-standalone
+          name: verified-batch-and-standalone-${{ matrix.baseline }}
           path: ${{ runner.temp }}/live-companion-hub-proof
           retention-days: 7
+
+  history-batch:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 22
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [native, inno]
+        clip_old: ["0.9.9", "0.9.10"]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: native-hub-setup, path: candidate }
+      - name: Updated in place by visible Hub; original draft, history and .off survive
+        shell: pwsh
+        env:
+          FAMILY: ${{ matrix.family }}
+          CLIP_OLD: ${{ matrix.clip_old }}
+          HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: |
+          $p=@(Get-ChildItem candidate/Hub-Setup-*-x64.exe)
+          if ($p.Count -ne 1) {throw 'Expected one Hub candidate'}
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/test-history-batch.ps1 -Family $env:FAMILY -ClipOldVersion $env:CLIP_OLD -HubSetup $p[0].FullName -HubBinarySha $env:HUB_BINARY
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: flow-clip-f5-${{ matrix.family }}-${{ matrix.clip_old }}
+          path: ${{ runner.temp }}/history-F5-${{ matrix.family }}-${{ matrix.clip_old }}
+          retention-days: 7
+
+  history-batch-text:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: history-batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [native, inno]
+        clip_old: ["0.9.9", "0.9.10"]
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: 'flow-clip-f5-${{ matrix.family }}-${{ matrix.clip_old }}', path: proof }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/check-history-batch.py proof '${{ matrix.family }}' '${{ matrix.clip_old }}'
 
   batch-receipt-text:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
@@ -249,11 +313,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ["0.1.1", "0.1.2"]
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v5
-        with: { name: verified-batch-and-standalone, path: proof }
+        with:
+          name: verified-batch-and-standalone-${{ matrix.baseline }}
+          path: proof
       - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
       - run: /usr/bin/python3 scripts/check-batch-result.py proof
 
@@ -293,7 +363,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: [clip, srez, clip-old, srez-old]
+        provider: [clip, srez, clip-old, srez-old, clip-inno]
+        include:
+          - provider: clip-099
+            fixture: clip
+            tag: v0.9.9
+          - provider: clip-inno-099
+            fixture: clip-inno
+            tag: v0.9.9
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
@@ -302,12 +379,15 @@ jobs:
       - name: Use the installed Hub and exact official provider packages
         shell: pwsh
         env:
-          OWNER: ${{ matrix.provider }}
+          OWNER: ${{ matrix.fixture || matrix.provider }}
+          REVIEWED_TAG: ${{ matrix.tag }}
           HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           $p=(Get-Item -LiteralPath "candidate/Hub-Setup-$version-x64.exe").FullName
-          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $p -HubBinarySha $env:HUB_BINARY
+          $q=@()
+          if($env:REVIEWED_TAG){$q=@('-ReviewedTag',$env:REVIEWED_TAG)}
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $p -HubBinarySha $env:HUB_BINARY @q
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v5
         if: always()
@@ -333,6 +413,70 @@ jobs:
           name: binding-ui-readable
           path: screens/verification/
 
+  signed-binding:
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 24
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: clip-signed-0912
+            fixture: clip-signed
+            tag: v0.9.12
+          - provider: srez-signed-0130
+            fixture: srez-signed
+            tag: v0.1.30
+          - provider: srez-signed-0130-msi
+            fixture: srez-signed
+            tag: v0.1.30
+            family: msi
+          - provider: srez-signed-0130-exe
+            fixture: srez-signed
+            tag: v0.1.30
+            family: exe
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { name: native-hub-setup, path: candidate }
+      - name: Same Hub binary; actual separately signed stable release owner, no built-in version row
+        shell: pwsh
+        env:
+          OWNER: ${{ matrix.fixture }}
+          REVIEWED_TAG: ${{ matrix.tag }}
+          ORDINARY_FAMILY: ${{ matrix.family }}
+          HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: |
+          $p=@(Get-ChildItem candidate/Hub-Setup-*-x64.exe)
+          if($p.Count -ne 1){throw 'Expected one Hub candidate'}
+          if($env:ORDINARY_FAMILY){
+            pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/check-staged-srez.ps1 -Family $env:ORDINARY_FAMILY -ReviewedTag $env:REVIEWED_TAG -HubSetupFile $p[0].FullName -ExpectedHubInner $env:HUB_BINARY -SignedFixture
+          }else{
+            pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/official-binding-fixture.ps1 -Provider $env:OWNER -HubSetup $p[0].FullName -ReviewedTag $env:REVIEWED_TAG -HubBinarySha $env:HUB_BINARY
+          }
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: binding-ui-${{ matrix.provider }}
+          path: candidate-hub-*-evidence/
+          if-no-files-found: warn
+
+  signed-binding-text:
+    needs: signed-binding
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { pattern: binding-ui-*-signed-*, path: screens }
+      - run: sudo apt-get -q update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus python3-pil
+      - run: /usr/bin/python3 scripts/qa-live-binding/check-ui.py screens --signed
+
   staged-srez-binding:
     needs: desktop
     if: github.repository == 'native-rs/hub' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
@@ -343,30 +487,39 @@ jobs:
       fail-fast: false
       matrix:
         family: [native, msi, exe]
+        tag: [v0.1.26, v0.1.27]
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v6
         with: { name: native-hub-setup, path: candidate }
-      - name: Fetch exact held-release inputs and independent installed receipt
+      - name: Verify the original 0.1.26 inputs (public or exact previously held asset)
+        if: matrix.tag == 'v0.1.26'
         env:
           GH_TOKEN: ${{ github.token }}
           FAMILY: ${{ matrix.family }}
         run: python scripts/qa-live-binding/fetch-staged-srez.py $env:FAMILY
+      - name: Fetch only the exact public 0.1.27 installer and its checksum, anonymously
+        if: matrix.tag == 'v0.1.27'
+        env:
+          FAMILY: ${{ matrix.family }}
+          REVIEWED_TAG: ${{ matrix.tag }}
+        run: python scripts/qa-live-binding/fetch-staged-srez.py $env:FAMILY $env:REVIEWED_TAG
       - name: Use real installed Hub, same Srez native process, or unsupported-family link only
         shell: pwsh
         env:
           FAMILY: ${{ matrix.family }}
+          REVIEWED_TAG: ${{ matrix.tag }}
           HUB_BINARY: ${{ needs.desktop.outputs.hub_sha256 }}
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
           $setup=(Get-Item -LiteralPath "candidate/Hub-Setup-$v-x64.exe").FullName
-          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/check-staged-srez.ps1 -Family $env:FAMILY -HubSetupFile $setup -ExpectedHubInner $env:HUB_BINARY
+          pwsh -NoLogo -NoProfile -STA -File ./scripts/qa-live-binding/check-staged-srez.ps1 -Family $env:FAMILY -ReviewedTag $env:REVIEWED_TAG -HubSetupFile $setup -ExpectedHubInner $env:HUB_BINARY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: binding-ui-stage-${{ matrix.family }}
+          name: binding-ui-stage-${{ matrix.tag }}-${{ matrix.family }}
           path: candidate-hub-*-evidence/*.png
           retention-days: 7
           if-no-files-found: warn
@@ -397,7 +550,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069, preview-0610, inno-0610, preview-0611, inno-0611, preview-0612, inno-0612, preview-0613, inno-0613]
+        baseline: [nsis-060, nsis-061, nsis-062, nsis-063, preview-064, preview-065, inno-065, preview-066, inno-066, preview-067, inno-067, preview-068, inno-068, preview-069, inno-069, preview-0610, inno-0610, preview-0611, inno-0611, preview-0612, inno-0612, preview-0613, inno-0613, preview-0614, inno-0614]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -466,12 +619,26 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  public-cohort:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Fetch and verify every current offer through Hub, without a token
+        run: cargo test --locked verify_public_cohort_assets -- --ignored --nocapture
+
   preview:
-    needs: [desktop, upgrade, registered-removal, live-binding-text, batch-receipt-text, staged-srez-text]
+    needs: [desktop, upgrade, registered-removal, live-binding-text, signed-binding-text, batch-receipt-text, history-batch-text, staged-srez-text, public-cohort]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      published_version: ${{ steps.publication.outputs.version }}
+      native_sha: ${{ steps.publication.outputs.native_sha }}
+      inno_sha: ${{ steps.publication.outputs.inno_sha }}
     concurrency:
       group: preview-publish
       cancel-in-progress: false
@@ -488,6 +655,7 @@ jobs:
           name: native-hub-setup
           path: publish/stable
       - name: Publish both verified Windows installer families
+        id: publication
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -505,7 +673,7 @@ jobs:
                 (.assets | map(.name)) as $names
                 | ($names | index($n)) != null
                   and ($names | index($n + ".sha256")) != null;
-              (.isDraft | not) and installer($preview) and (.isPrerelease or installer($stable))
+              (.isDraft | not) and (.isPrerelease | not) and installer($preview) and installer($stable)
             ' "$RUNNER_TEMP/existing.json"
             echo "Version already published. Existing metadata and files kept."
             exit 0
@@ -524,9 +692,14 @@ jobs:
             echo "::error::Добавь список изменений в release-notes/$tag.md"
             exit 1
           fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          exact_ref() {
+            local kind="$1" name="$2"
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/$kind/$name" |
+              jq -e --arg ref "refs/$kind/$name" --arg sha "$GITHUB_SHA"                 '.ref == $ref and .object.type == "commit" and .object.sha == $sha'
+          }
+          exact_ref heads main
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            exact_ref tags "$tag"
           fi
           previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
           python3 - "$previous" "$tag" <<'PYTHON'
@@ -546,9 +719,9 @@ jobs:
             sleep 2
           done
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$tag"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          exact_ref tags "$tag"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/published.json"
-          jq -e --arg tag "$tag" '.draft == false and .prerelease == false and .tag_name == $tag' "$RUNNER_TEMP/published.json"
+          jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.draft == false and .prerelease == false and .tag_name == $tag and .target_commitish == $sha and .id > 0 and (.published_at | type == "string" and length > 0)' "$RUNNER_TEMP/published.json"
           for file in "$stable" "$stable.sha256" "$asset" "$asset.sha256"; do
             expected="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
             jq -e --arg n "$file" --arg sha "$expected" '
@@ -557,3 +730,52 @@ jobs:
             ' "$RUNNER_TEMP/published.json" > /dev/null
           done
           gh release view "$tag" --json url,assets,isPrerelease,isDraft
+          {
+            echo "version=$version"
+            echo "native_sha=$(sha256sum "$asset" | cut -d ' ' -f1)"
+            echo "inno_sha=$(sha256sum "$stable" | cut -d ' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+
+  public-self-update-0615:
+    needs: [desktop, preview]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preview.outputs.published_version == '0.6.15'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [stable, preview]
+        baseline: ['0.6.13', '0.6.14']
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Update the actual public old Hub through its own graphical installer
+        shell: pwsh
+        env:
+          FAMILY: ${{ matrix.family }}
+          BASELINE: ${{ matrix.baseline }}
+          SETUP_SHA: ${{ matrix.family == 'preview' && needs.preview.outputs.native_sha || needs.preview.outputs.inno_sha }}
+          HUB_SHA: ${{ needs.desktop.outputs.hub_sha256 }}
+        run: ./scripts/test-public-hub-0615.ps1 -Family $env:FAMILY -OldVersion $env:BASELINE -SourceCommit $env:GITHUB_SHA -SetupSha256 $env:SETUP_SHA -HubPeSha256 $env:HUB_SHA
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: public-self-update-${{ matrix.baseline }}-${{ matrix.family }}
+          path: public-hub-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
+  public-feed-after-publication:
+    needs: preview
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preview.outputs.published_version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Verify the public user-facing catalog and both exact Hub offers after publication
+        env:
+          EXPECTED_PUBLIC_HUB_VERSION: ${{ needs.preview.outputs.published_version }}
+        run: cargo test --locked verify_public_cohort_assets -- --ignored --nocapture
