@@ -1,4 +1,4 @@
-name: Signed binding verifier (inactive)
+name: Signed binding verifier
 on:
   pull_request:
     paths:

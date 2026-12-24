@@ -86,9 +86,9 @@ const APPROVED_SIGNER: Option<SignerPin> = Some(SignerPin {
     digest: "ead52698112592b8d5b1f03f4234eea478f3d260",
 });
 
-/// The pipeline has not yet been provisioned and reviewed for release signing.
-/// This deliberate gate prevents even a speculative remote owner lookup in the
-/// current staged Hub. Authority must be configured by a reviewed source change.
+/// No speculative remote owner lookup is possible without the reviewed exact
+/// immutable SDK signer. Changing this authority is a reviewed source change;
+/// ordinary component-version updates do not change the pin.
 pub fn provisioned() -> bool {
     APPROVED_SIGNER.is_some()
 }
